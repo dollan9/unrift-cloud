@@ -174,7 +174,7 @@ Verified on 2026-12-07:
   (desktop/mobile × light/dark × login/home/storage/settings).
 - **Lighthouse** (deployed production, mobile, throttled): performance 99–100,
   accessibility 100, best practices 100 on login/home/storage/settings. CLS 0,
-  LCP 0.8–1.2 s. The single non-100 performance score is runtime variance, not a
+  LCP 0.77–0.91 s. The single non-100 performance score is runtime variance, not a
   layout or payload regression.
 - **Visual review**: repeated 16-image desktop/mobile, light/dark rounds in a
   real Chromium browser, each critiqued for hierarchy, alignment, typography,
