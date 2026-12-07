@@ -1,0 +1,43 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { SESSION_COOKIE, verifySession } from "@/lib/auth/session";
+
+const PUBLIC_PATHS = new Set(["/login", "/api/auth/login"]);
+
+function isPublic(pathname: string): boolean {
+  return PUBLIC_PATHS.has(pathname);
+}
+
+export async function middleware(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
+  const secret = process.env.SESSION_SECRET;
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const session =
+    secret && token ? await verifySession(secret, token) : null;
+
+  if (pathname === "/login") {
+    if (session) return NextResponse.redirect(new URL("/", request.url));
+    return NextResponse.next();
+  }
+
+  if (isPublic(pathname)) return NextResponse.next();
+
+  if (!session) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json(
+        { error: "Authentication required", code: "UNAUTHENTICATED" },
+        { status: 401, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const login = new URL("/login", request.url);
+    login.searchParams.set("next", `${pathname}${search}`);
+    return NextResponse.redirect(login);
+  }
+
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|icon.svg|robots.txt|manifest.webmanifest).*)",
+  ],
+};
