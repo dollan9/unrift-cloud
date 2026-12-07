@@ -18,7 +18,7 @@ is used for local development and the automated test suite.
 | Route       | Purpose |
 | ----------- | ------- |
 | `/login`    | Password + TOTP sign-in. The only public route. |
-| `/`         | Daily overview: projects, agents, verified/unverified work, knowledge, lessions, decisions, storage, connection and backup health, with date navigation. |
+| `/`         | Daily overview: projects, agents, verified/unverified work, knowledge, lessons, decisions, storage, connection and backup health, with date navigation. |
 | `/storage`  | Capacity, categories, read-only hierarchical explorer, checksum-verified downloads, backup history, integrity checks, guarded restore flow. |
 | `/settings` | Connection handshake, device pairing and revocation, backup policy (versioned with `If-Match`), account, TOTP status, session, theme and timezone. |
 
@@ -142,13 +142,14 @@ Verified on 2026-12-07:
   settings. CLS 0, LCP 0.6–0.8 s, TBT ≤90 ms. Remaining informational insights
   are Next.js framework items (`legacy-javascript`, `render-blocking`,
   `bf-cache`), not user-visible regressions.
-- **Visual review**: four screenshot rounds. Fixed content alignment (missing
+- **Visual review**: seven screenshot rounds. Fixed content alignment (missing
   page padding), sidebar footer stacking, mobile table layouts for the explorer,
   backups and devices, pagination button clipping, theme toggle/indicator noise,
-  low-contrast secondary text (WCAG AA), and CLS caused by the live-status label
-  reflowing the storage header.
+  low-contrast secondary text (WCAG AA), CLS caused by the live-status label
+  reflowing the storage header, and duplicated list numbering on the
+  disconnected page.
 
-Screenshots (final): `test-results/screenshots/round6/` (mock workspace) and
+Screenshots (final): `test-results/screenshots/round7/` (mock workspace) and
 `test-results/screenshots-production/production/` (deployed disconnected state).
 They are delivered separately with file IDs.
 
@@ -176,7 +177,8 @@ policy change.
 
 - Everything is standard Next.js 15 App Router; `npm run build` + `npm start`
   runs on any Node 20+ host. Vercel-specific pieces are environment variables and
-  the optional `vercel git connect` integration.
+  the Git integration, which is configured: `dollan9/unrift-cloud` is connected
+  to the Vercel project with `main` as the production branch.
 - Keep the same environment variable names. If the host cannot provide Vercel's
   edge middleware, the root `middleware.ts` still runs on Node-compatible Next
   runtimes; alternatively enforce the same session check in the panel layout.
