@@ -5,18 +5,28 @@ import { getAdapter } from "@/lib/adapter";
 import type { AdapterHealth, BackupPolicy, Device } from "@/lib/adapter/types";
 import { appTimezone, getAuthConfig } from "@/lib/auth/config";
 import { getCurrentSession } from "@/lib/auth/current";
+import { HIDRIVE_STATE_COOKIE } from "@/lib/hidrive/config";
+import { getHiDriveStatus, parseHiDriveNotice } from "@/lib/hidrive/status";
 import { THEME_COOKIE, normalizeTheme } from "@/lib/theme";
 
 export const dynamic = "force-dynamic";
 
-export default async function SettingsPage() {
-  const [session, config, store] = await Promise.all([
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ hidrive?: string | string[] }>;
+}) {
+  const [session, config, store, params] = await Promise.all([
     getCurrentSession(),
     Promise.resolve(getAuthConfig()),
     cookies(),
+    searchParams,
   ]);
   const timezone = appTimezone();
   const theme = normalizeTheme(store.get(THEME_COOKIE)?.value);
+  const hidrive = await getHiDriveStatus({
+    pending: Boolean(store.get(HIDRIVE_STATE_COOKIE)?.value),
+  });
 
   const adapter = getAdapter();
   let health: AdapterHealth;
@@ -78,6 +88,8 @@ export default async function SettingsPage() {
           theme={theme}
           policy={policy}
           devices={devices}
+          hidrive={hidrive}
+          hidriveNotice={parseHiDriveNotice(params.hidrive)}
         />
       </div>
     </>

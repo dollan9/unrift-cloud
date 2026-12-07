@@ -2293,6 +2293,7 @@ h4 {
 }
 
 .settings-page .details {
+  display: block;
   margin-top: 10px;
 }
 
@@ -2431,5 +2432,31 @@ h4 {
     justify-self: end;
     width: auto;
     padding-top: 0;
+  }
+}
+
+/* Settings: HiDrive row and setup details */
+.settings-page .value-with-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-page .value-with-action .icon-button {
+  flex: none;
+}
+
+@media (max-width: 720px) {
+  .settings-page .kv-value.mono {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+
+  .settings-page .env-lines {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 }

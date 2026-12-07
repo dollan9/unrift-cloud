@@ -5,6 +5,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
+import { HiDriveConnection } from "./HiDriveConnection";
 import type {
   AdapterHealth,
   BackupFrequency,
@@ -15,6 +16,7 @@ import type {
 import { formatDateTime, formatFullDateTime } from "@/lib/format/time";
 import { apiGet, apiPost } from "@/lib/client/api";
 import { useUnriftEvents } from "@/lib/client/use-events";
+import type { HiDriveNotice, HiDriveStatus } from "@/lib/hidrive/status";
 import type { ThemePreference } from "@/lib/theme";
 
 const CAPABILITY_LABELS: { key: keyof AdapterHealth["capabilities"]; label: string }[] = [
@@ -722,6 +724,8 @@ export function SettingsView({
   theme: initialTheme,
   policy: initialPolicy,
   devices: initialDevices,
+  hidrive,
+  hidriveNotice,
 }: {
   health: AdapterHealth;
   account: { name: string; email: string };
@@ -730,6 +734,8 @@ export function SettingsView({
   theme: ThemePreference;
   policy: BackupPolicy | null;
   devices: Device[];
+  hidrive: HiDriveStatus;
+  hidriveNotice: HiDriveNotice | null;
 }) {
   const notify = useToast();
   const [health, setHealth] = useState(initialHealth);
@@ -847,8 +853,14 @@ export function SettingsView({
           </div>
         </div>
 
+        <HiDriveConnection
+          status={hidrive}
+          notice={hidriveNotice}
+          timezone={timezone}
+        />
+
         <details className="details">
-          <summary>Details</summary>
+          <summary>Adapter details</summary>
           <div className="details-body">
             <div className="kv">
               <div className="kv-row">

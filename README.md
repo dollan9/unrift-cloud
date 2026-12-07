@@ -20,7 +20,7 @@ is used for local development and the automated test suite.
 | `/login`    | Password + TOTP sign-in. The only public route. |
 | `/`         | Daily overview: one metric row, a compact activity list and project rows, with date navigation. |
 | `/storage`  | One capacity strip, a read-only hierarchical explorer, a backup table with inline integrity state, and a guarded restore flow. |
-| `/settings` | Four flat sections: connection (Connect/Recheck), devices and pairing, backup policy, and account/theme. Advanced details collapse. |
+| `/settings` | Four flat sections: connections (Unrift adapter and HiDrive), devices and pairing, backup policy, and account/theme. Advanced details collapse. |
 
 There are exactly three panel pages. `/robots.txt` is also served.
 
@@ -75,10 +75,11 @@ components/
   home/ storage/ settings/ auth/ ui/
 lib/
   adapter/            Versioned adapter contract + HTTP / mock / disconnected implementations
+  hidrive/            OAuth2 flow, token stores, typed API client and status
   auth/               scrypt, TOTP, signed cookie sessions, rate limiting
   client/             Browser fetch helpers and SSE hook
   format/             Timezone-aware date and number formatting
-tests/                Vitest unit + integration tests against an isolated mock backend
+tests/                Vitest unit + integration tests against isolated mock backends
 e2e/                  Playwright auth, journey and screenshot-matrix tests
 docs/                 Adapter protocol details
 ```
@@ -102,7 +103,8 @@ docs/                 Adapter protocol details
 
 ## Authentication
 
-Exactly one operator account. No registration, no password reset, no OAuth.
+Exactly one operator account. No registration, no password reset, and no OAuth
+for operator sign-in; HiDrive storage uses OAuth2 separately.
 
 - Password: scrypt hash (`scrypt$N$r$p$salt$hash`).
 - Second factor: RFC 6238 TOTP, SHA-1, 6 digits, 30-second step, ±1 step drift.
@@ -132,10 +134,92 @@ Names only — values live in Vercel and in `/root/.unrift-cloud/production.env`
 | `UNRIFT_API_TOKEN` | Read-only bearer token for the live adapter |
 | `UNRIFT_API_VERSION` | Defaults to `v1` (URL segment) |
 | `UNRIFT_TIMEOUT_MS` | Request timeout, default `8000` |
+| `HIDRIVE_CLIENT_ID` | Strato client id (server-side only) |
+| `HIDRIVE_CLIENT_SECRET` | Strato client secret (server-side only) |
+| `HIDRIVE_REDIRECT_URI` | Defaults to `https://unrift-cloud.vercel.app/api/hidrive/oauth/callback` |
+| `HIDRIVE_TOKEN_STORE` | `file` (local/server) or `env` (serverless); auto-detects env token |
+| `HIDRIVE_REFRESH_TOKEN` | Read-only serverless refresh token; never commit |
+| `HIDRIVE_TOKEN_KEY` | 32-byte base64 or 64-char hex key for the encrypted file |
+| `HIDRIVE_TOKEN_FILE` | Optional absolute token path; defaults to `.unrift/hidrive-token.enc` |
+| `HIDRIVE_STATE_SECRET` | Optional OAuth state key; falls back to `SESSION_SECRET` |
 
 Production intentionally has no `UNRIFT_ADAPTER`, `UNRIFT_BASE_URL` or
 `UNRIFT_API_TOKEN`, so the deployed panel stays disconnected until the operator
-connects it.
+connects it. It also has no HiDrive credentials yet, so `/api/hidrive/*` returns
+honest `not_configured` states and never calls a live HiDrive endpoint.
+
+## HiDrive storage (OAuth2)
+
+The HiDrive integration is built but **not connected**. No client credentials
+are configured, and the app makes no HiDrive API calls until they arrive.
+
+### Register at Strato
+
+Open <https://developer.hidrive.com/get-api-key/> and submit the application
+form with these values:
+
+| Field | Value |
+| ----- | ----- |
+| Your name | Operator name |
+| Your email address | Address that should receive the credentials |
+| Preferred developer username | 4–30 characters, lowercase `a–z` and `0–9` |
+| Developer password | Your choice; not used by Unrift |
+| Project name | e.g. `Unrift Cloud` (max 60 characters; may not contain “HiDrive” or “STRATO”) |
+| Project homepage | `https://unrift-cloud.vercel.app` |
+| Project's app type | `server` |
+| Redirect URL for token callback | `https://unrift-cloud.vercel.app/api/hidrive/oauth/callback` |
+| Application description | Short description of the private panel |
+
+Accept the terms and submit. Strato reviews the application and emails the
+`client_id` and `client_secret` within 72 hours. The app requests the scope
+`admin,rw` at runtime; the user may approve a narrower scope, which is then
+stored and shown in Settings.
+
+### Flow and API driver
+
+- `GET /api/hidrive/oauth/start` requires the operator session, creates a
+  signed CSRF state bound to an HttpOnly `SameSite=Lax` cookie, and redirects to
+  `https://my.hidrive.com/client/authorize` with `response_type=code`,
+  `scope=admin,rw` and the exact redirect URI.
+- `GET /api/hidrive/oauth/callback` compares `state` with the cookie, verifies
+  its HMAC and 10-minute expiry, then exchanges the code at
+  `https://my.hidrive.com/oauth2/token` (form-encoded `client_id`,
+  `client_secret`, `grant_type=authorization_code`, `code`). Errors are reduced
+  to short codes such as `access_denied`, `code_expired` or `credentials`; no
+  token or client secret is written to the URL or logs.
+- The driver talks to `https://api.hidrive.strato.com/2.1/` with a Bearer token:
+  `GET /dir` (list), `GET /meta` (metadata), `GET /file` (download with a single
+  `Range`), `POST`/`PUT /file` (upload/overwrite), `DELETE /file` and
+  `DELETE /dir`. HiDrive errors (`{"msg","code"}`) become typed errors.
+- Deletes require a literal `confirm: true` **and** `kind: "file" | "dir"`;
+  the driver refuses the call before any network request otherwise.
+- Access tokens refresh automatically before expiry and once after a `401`.
+
+### Token storage
+
+Two `TokenStore` implementations:
+
+| Mode | Use | Behaviour |
+| ---- | --- | --------- |
+| `file` | Local/server | AES-256-GCM encrypted file at `.unrift/hidrive-token.enc` (or `HIDRIVE_TOKEN_FILE`), written mode 0600. Key from `HIDRIVE_TOKEN_KEY`, falling back to `SESSION_SECRET`. |
+| `env` | Serverless/Vercel | Reads `HIDRIVE_REFRESH_TOKEN`; read-only. Settings shows env-token status and disables Disconnect. |
+
+Set production tokens without putting them in Git:
+
+1. Add `HIDRIVE_CLIENT_ID` and `HIDRIVE_CLIENT_SECRET` in Vercel → Project →
+   Settings → Environment Variables, scope **Production**.
+2. Choose the store: `HIDRIVE_TOKEN_STORE=file` on a host with a persistent
+   disk, or `HIDRIVE_TOKEN_STORE=env` on Vercel.
+3. For `file`, add `HIDRIVE_TOKEN_KEY` (for example `openssl rand -base64 32`)
+   and complete **Connect HiDrive** once. The token file stays outside Git;
+   `.unrift/` is ignored.
+4. For `env`, add `HIDRIVE_REFRESH_TOKEN` as a **Sensitive** Production variable
+   with the refresh token returned by the HiDrive token endpoint during the
+   initial consent, then redeploy. The app never persists that token to disk and
+   **Connect HiDrive** stays disabled until it exists.
+5. Never paste tokens into the repository, build logs, screenshots or chat.
+   `Disconnect` clears only the local encrypted file; it never revokes or deletes
+   anything at HiDrive.
 
 ## Local development
 
@@ -159,19 +243,21 @@ workspace. Credentials are written to `/root/.unrift-cloud/credentials.txt`
 Run:
 
 ```bash
-npm test            # Vitest: 56 tests, 7 files
+npm test            # Vitest: 82 tests, 10 files
 npm run typecheck
 npx playwright test # needs a running server on E2E_BASE_URL / :3002
 ```
 
 Verified on 2026-12-07:
 
-- **Vitest**: 56/56 passed in ~1.0 s. Covers TOTP RFC vectors, scrypt/session
+- **Vitest**: 82/82 passed in ~1.3 s. Covers TOTP RFC vectors, scrypt/session
   signing and tampering, formatting/timezone helpers, rate limiting and replay,
   mock adapter pagination/checksum/integrity/restore/idempotency/pairing/policy
   and server-side sorting, HTTP client retries/backoff/`Retry-After`/timeouts,
-  and the HTTP adapter against a local mock backend (resumable downloads, SSE,
-  conflicts, sort query parameters).
+  the HTTP adapter against a local mock backend (resumable downloads, SSE,
+  conflicts, sort query parameters), and HiDrive OAuth state/token exchange,
+  encrypted and env token stores, and the HiDrive driver against a local mock
+  API (listing, metadata, Range download, upload, confirmed deletes, 401 refresh).
 - **Playwright**: 8/8 passed against the production build, including auth
   redirects and 401s, wrong-password handling, sign-out, date navigation,
   folder pagination, download, integrity, restore, theme persistence, policy

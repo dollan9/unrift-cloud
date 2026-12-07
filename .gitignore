@@ -19,3 +19,6 @@ blob-report/
 *.log
 
 .DS_Store
+
+# HiDrive encrypted token store (local/server)
+.unrift/
