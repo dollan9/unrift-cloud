@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Dialog } from "@/components/ui/Dialog";
-import { EmptyState } from "@/components/ui/PageHeader";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
@@ -13,7 +12,7 @@ import type {
   Device,
   PairingSession,
 } from "@/lib/adapter/types";
-import { formatFullDateTime } from "@/lib/format/time";
+import { formatDateTime, formatFullDateTime } from "@/lib/format/time";
 import { apiGet, apiPost } from "@/lib/client/api";
 import { useUnriftEvents } from "@/lib/client/use-events";
 import type { ThemePreference } from "@/lib/theme";
@@ -47,46 +46,7 @@ function statusLabel(status: AdapterHealth["status"]) {
   return status === "connected" ? "Connected" : status === "degraded" ? "Degraded" : "Disconnected";
 }
 
-
-function SurfaceNote({
-  icon,
-  title,
-  text,
-  requires,
-}: {
-  icon: "plug" | "devices" | "restore";
-  title: string;
-  text: string;
-  requires: string[];
-}) {
-  return (
-    <div className="surface-note">
-      <div className="surface-note-icon">
-        <Icon name={icon} size={14} />
-      </div>
-      <div className="surface-note-main">
-        <div className="surface-note-title">{title}</div>
-        <p className="surface-note-text">{text}</p>
-        <div className="surface-note-req">
-          <span>Requires</span>
-          {requires.map((item) => (
-            <span className="badge badge-mono" key={item}>
-              {item}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function PairingPanel({
-  enabled,
-  onPaired,
-}: {
-  enabled: boolean;
-  onPaired: () => void;
-}) {
+function PairingPanel({ enabled, onPaired }: { enabled: boolean; onPaired: () => void }) {
   const notify = useToast();
   const [session, setSession] = useState<PairingSession | null>(null);
   const [creating, setCreating] = useState(false);
@@ -178,7 +138,11 @@ function PairingPanel({
       await navigator.clipboard.writeText(session.code);
       notify({ kind: "success", title: "Pairing code copied" });
     } catch {
-      notify({ kind: "error", title: "Clipboard unavailable", message: "Select the code and copy it manually." });
+      notify({
+        kind: "error",
+        title: "Clipboard unavailable",
+        message: "Select the code and copy it manually.",
+      });
     }
   }
 
@@ -190,24 +154,9 @@ function PairingPanel({
   ).padStart(2, "0")}`;
 
   return (
-    <div className="card-body" style={{ padding: 15 }}>
-      <div className="flex-between" style={{ marginBottom: 10 }}>
-        <div>
-          <div className="setting-label">Pair a device</div>
-          <div className="setting-desc">
-            Short-lived, single-use codes. A device can only be paired once.
-          </div>
-        </div>
-        {!enabled ? <span className="badge">Unavailable</span> : null}
-      </div>
-
+    <div className="pairing-panel">
       {!enabled ? (
-        <SurfaceNote
-          icon="plug"
-          title="Pairing requires a connection"
-          text="After the handshake, issue a one-time code for each device. Codes expire after 10 minutes and can be claimed once."
-          requires={["pairing", "devices"]}
-        />
+        <p className="empty-line">Pairing requires a connection.</p>
       ) : session?.status === "waiting" ? (
         <div className="pairing-box">
           <div className="pairing-code">
@@ -236,43 +185,29 @@ function PairingPanel({
               </button>
             </div>
           </div>
-          <ol className="pairing-steps">
-            <li>Open Unrift on the device you want to connect.</li>
-            <li>Enter the one-time code above.</li>
-            <li>Approve the pairing. This page updates automatically.</li>
-          </ol>
+          <p className="meta">Enter this code in Unrift.</p>
         </div>
       ) : session?.status === "claimed" ? (
-        <div className="callout callout-accent">
-          <div className="callout-icon">
-            <Icon name="circle-check" size={15} />
-          </div>
-          <div className="callout-main">
-            <div className="callout-title">Device paired</div>
-            <div className="callout-text">
+        <div className="pairing-claimed">
+          <span className="status-line">
+            <Icon name="circle-check" size={14} />
+            <span>
               {session.device
-                ? `${session.device.name} · ${DEVICE_KIND_LABEL[session.device.kind]} · ${session.device.platform}`
-                : "The pairing was claimed."}
-            </div>
-          </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={start}>
+                ? `${session.device.name} paired`
+                : "Device paired"}
+            </span>
+          </span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={start}>
             Pair another
           </button>
         </div>
       ) : session ? (
-        <div className="callout">
-          <div className="callout-icon">
-            <Icon name="alert" size={15} />
-          </div>
-          <div className="callout-main">
-            <div className="callout-title">
-              {session.status === "expired" ? "Code expired" : "Pairing cancelled"}
-            </div>
-            <div className="callout-text">
-              Codes are valid for a short window. Generate a new one to continue.
-            </div>
-          </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={start}>
+        <div className="pairing-claimed">
+          <span className="status-line">
+            <Icon name="alert" size={14} />
+            {session.status === "expired" ? "Code expired" : "Pairing cancelled"}
+          </span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={start}>
             New code
           </button>
         </div>
@@ -300,10 +235,12 @@ function PairingPanel({
 function DevicesSection({
   devices,
   connected,
+  pairingEnabled,
   onRefresh,
 }: {
   devices: Device[];
   connected: boolean;
+  pairingEnabled: boolean;
   onRefresh: () => void;
 }) {
   const notify = useToast();
@@ -332,113 +269,78 @@ function DevicesSection({
   }
 
   return (
-    <section className="card settings-card" id="devices">
-      <header className="card-head">
-        <div className="card-heading">
-          <h2 className="card-title">Devices & agents</h2>
-          <p className="card-sub">
-            Every client allowed to reach this Unrift instance. Revocation takes effect on the
-            Unrift side.
-          </p>
-        </div>
-        <div className="card-actions">
-          <button
-            type="button"
-            className="icon-button"
-            onClick={onRefresh}
-            aria-label="Refresh devices"
-            title="Refresh devices"
-            disabled={!connected}
-          >
-            <Icon name="refresh" size={14} />
-          </button>
-        </div>
-      </header>
+    <section className="section" id="devices">
+      <div className="section-head">
+        <h2>Devices</h2>
+        <span className="section-meta">{devices.length}</span>
+        <button
+          type="button"
+          className="icon-button"
+          onClick={onRefresh}
+          aria-label="Refresh devices"
+          title="Refresh devices"
+          disabled={!connected}
+        >
+          <Icon name="refresh" size={14} />
+        </button>
+      </div>
 
       {!connected ? (
-        <div className="card-body" style={{ paddingTop: 0 }}>
-          <SurfaceNote
-            icon="devices"
-            title="Device list unavailable"
-            text="Registered desktops, servers and agents will appear here with platform, status and last seen. Revocation applies on the Unrift side."
-            requires={["devices", "pairing"]}
-          />
-        </div>
+        <p className="empty-line">Connect Unrift to manage devices.</p>
       ) : devices.length === 0 ? (
-        <div className="card-body">
-          <EmptyState
-            compact
-            icon="devices"
-            title="No devices registered"
-            text="Pair a device to give it access to this workspace."
-          />
-        </div>
+        <p className="empty-line">No devices registered.</p>
       ) : (
-        <div className="table-wrap">
-          <table className="table devices-table">
-            <thead>
-              <tr>
-                <th>Device</th>
-                <th>Kind</th>
-                <th>Platform</th>
-                <th>Status</th>
-                <th>Last seen</th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {devices.map((device) => (
-                <tr key={device.id}>
-                  <td>
-                    <div className="cell-strong">{device.name}</div>
-                    <div className="cell-mono meta">{device.id}</div>
-                  </td>
-                  <td data-label="Kind">{DEVICE_KIND_LABEL[device.kind]}</td>
-                  <td data-label="Platform">
-                    <div>{device.platform}</div>
-                    <div className="meta">v{device.version}</div>
-                  </td>
-                  <td data-label="Status">
-                    <span className="status-line">
-                      <span
-                        className={`dot ${
-                          device.status === "online"
-                            ? "dot-success"
-                            : device.status === "idle"
-                              ? "dot-warning"
-                              : device.status === "revoked"
-                                ? "dot-danger"
-                                : "dot-muted"
-                        }`}
-                      />
-                      {device.status.charAt(0).toUpperCase() + device.status.slice(1)}
-                    </span>
-                  </td>
-                  <td className="cell-nowrap meta" data-label="Last seen">
-                    {formatFullDateTime(device.lastSeenAt, "Europe/Stockholm")}
-                  </td>
-                  <td className="cell-actions">
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => setTarget(device)}
-                      disabled={device.status === "revoked"}
-                    >
-                      Revoke
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="device-list">
+          {devices.map((device) => (
+            <div className="device-row" key={device.id}>
+              <span
+                className={`dot ${
+                  device.status === "online"
+                    ? "dot-success"
+                    : device.status === "idle"
+                      ? "dot-warning"
+                      : device.status === "revoked"
+                        ? "dot-danger"
+                        : "dot-muted"
+                }`}
+                title={device.status}
+              />
+              <div className="device-main">
+                <div className="device-name">{device.name}</div>
+                <div className="device-meta">
+                  {DEVICE_KIND_LABEL[device.kind]} · {device.platform}
+                </div>
+              </div>
+              <span className="device-seen tabular">
+                {formatDateTime(device.lastSeenAt, "Europe/Stockholm")}
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setTarget(device)}
+                disabled={device.status === "revoked"}
+              >
+                Revoke
+              </button>
+            </div>
+          ))}
         </div>
       )}
+
+      {connected ? (
+        <details className="details">
+          <summary>Pair a device</summary>
+          <div className="details-body">
+            <PairingPanel enabled={pairingEnabled} onPaired={onRefresh} />
+          </div>
+        </details>
+      ) : null}
 
       <Dialog
         open={Boolean(target)}
         onClose={() => setTarget(null)}
         title="Revoke device"
-        description={target ? `${target.name} · ${target.id}` : undefined}
+        description={target ? target.name : undefined}
         busy={revoking}
         width={440}
         footer={
@@ -464,8 +366,7 @@ function DevicesSection({
         }
       >
         <p className="dialog-desc">
-          The device will be disconnected immediately and cannot re-authenticate with its current
-          credentials. You can pair it again with a new one-time code.
+          The device loses access immediately. Pair it again with a new code.
         </p>
         {error ? (
           <p className="form-error" role="alert" style={{ marginTop: 10 }}>
@@ -563,39 +464,18 @@ function PolicySection({
   }
 
   return (
-    <section className="card settings-card" id="backup-policy">
-      <header className="card-head">
-        <div className="card-heading">
-          <h2 className="card-title">Backups & storage alerts</h2>
-          <p className="card-sub">
-            Frequency, retention and the capacity threshold that raises an alert.
-          </p>
-        </div>
-        <div className="card-actions">
-          {policy ? <span className="badge">v{policy.version}</span> : null}
-        </div>
-      </header>
+    <section className="section" id="backup-policy">
+      <div className="section-head">
+        <h2>Backups</h2>
+        <span className="section-meta">{policy ? `v${policy.version}` : null}</span>
+      </div>
 
       {!connected || !policy ? (
-        <div className="card-body" style={{ paddingTop: 0 }}>
-          <SurfaceNote
-            icon="restore"
-            title="Policy unavailable"
-            text={
-              connected
-                ? "The policy could not be loaded from the adapter. Recheck the connection."
-                : "Frequency, retention, minimum snapshots and the storage alert threshold are owned by the Unrift instance."
-            }
-            requires={["policy", "backups"]}
-          />
-        </div>
+        <p className="empty-line">Connect Unrift to edit the backup policy.</p>
       ) : (
         <form onSubmit={save}>
           <div className="setting-row">
-            <div>
-              <div className="setting-label">Backup frequency</div>
-              <div className="setting-desc">How often a new snapshot is created.</div>
-            </div>
+            <div className="setting-label">Frequency</div>
             <div className="setting-control">
               <select
                 className="select"
@@ -611,10 +491,7 @@ function PolicySection({
           </div>
 
           <div className="setting-row">
-            <div>
-              <div className="setting-label">Retention</div>
-              <div className="setting-desc">Days to keep before snapshots age out. 1–365.</div>
-            </div>
+            <div className="setting-label">Retention</div>
             <div className="setting-control">
               <div className="inline">
                 <input
@@ -633,10 +510,7 @@ function PolicySection({
           </div>
 
           <div className="setting-row">
-            <div>
-              <div className="setting-label">Keep last</div>
-              <div className="setting-desc">Minimum snapshots retained regardless of age.</div>
-            </div>
+            <div className="setting-label">Keep last</div>
             <div className="setting-control">
               <div className="inline">
                 <input
@@ -655,12 +529,7 @@ function PolicySection({
           </div>
 
           <div className="setting-row">
-            <div>
-              <div className="setting-label">Storage alert threshold</div>
-              <div className="setting-desc">
-                Raise a warning when capacity use exceeds this percentage. 50–99.
-              </div>
-            </div>
+            <div className="setting-label">Alert at</div>
             <div className="setting-control">
               <div className="inline">
                 <input
@@ -673,7 +542,7 @@ function PolicySection({
                   onChange={(event) => setAlert(event.target.value)}
                   required
                 />
-                <span className="meta">%</span>
+                <span className="meta">% used</span>
               </div>
             </div>
           </div>
@@ -690,17 +559,15 @@ function PolicySection({
             </span>
             {conflict ? (
               <button type="button" className="btn btn-ghost btn-sm" onClick={reload}>
-                Reload policy
+                Reload
               </button>
             ) : null}
-            <button
-              type="submit"
-              className="btn btn-primary btn-sm"
-              disabled={!dirty || saving}
-            >
-              {saving ? <span className="spinner" /> : null}
-              Save changes
-            </button>
+            {dirty ? (
+              <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+                {saving ? <span className="spinner" /> : null}
+                Save changes
+              </button>
+            ) : null}
           </div>
         </form>
       )}
@@ -712,12 +579,18 @@ function AccountSection({
   account,
   session,
   timezone,
+  theme,
+  onThemeChange,
 }: {
   account: { name: string; email: string };
   session: { sid: string; iat: number; exp: number };
   timezone: string;
+  theme: ThemePreference;
+  onThemeChange: (theme: ThemePreference) => void;
 }) {
+  const notify = useToast();
   const [signingOut, setSigningOut] = useState(false);
+  const [savingTheme, setSavingTheme] = useState(false);
 
   async function signOut() {
     setSigningOut(true);
@@ -728,103 +601,6 @@ function AccountSection({
     }
   }
 
-  return (
-    <section className="card settings-card" id="account">
-      <header className="card-head">
-        <div className="card-heading">
-          <h2 className="card-title">Account & security</h2>
-          <p className="card-sub">Single operator. No registration, no shared accounts.</p>
-        </div>
-      </header>
-      <div className="setting-row">
-        <div>
-          <div className="setting-label">Operator</div>
-          <div className="setting-desc">The only account allowed to sign in to this panel.</div>
-        </div>
-        <div className="setting-control">
-          <div className="value-readonly">
-            <span>{account.name}</span>
-            <span className="meta">{account.email}</span>
-          </div>
-        </div>
-      </div>
-      <div className="setting-row">
-        <div>
-          <div className="setting-label">Two-factor authentication</div>
-          <div className="setting-desc">
-            Time-based one-time codes (TOTP, 30-second period) are required at every sign-in.
-          </div>
-        </div>
-        <div className="setting-control">
-          <div className="value-readonly">
-            <span className="status-line">
-              <span className="dot dot-success" />
-              Enabled
-            </span>
-            <span className="badge badge-verified">TOTP</span>
-          </div>
-        </div>
-      </div>
-      <div className="setting-row">
-        <div>
-          <div className="setting-label">Current session</div>
-          <div className="setting-desc">
-            Signed, HttpOnly cookie. The session expires automatically and is not stored in a
-            database.
-          </div>
-        </div>
-        <div className="setting-control">
-          <div className="value-readonly">
-            <span className="mono value-readonly-text">{session.sid.slice(0, 12)}…</span>
-            <CopyButton
-              value={session.sid}
-              label="Copy session ID"
-              size={12}
-              title="Copy session ID"
-            />
-          </div>
-          <span className="field-hint">
-            Expires {formatFullDateTime(new Date(session.exp * 1000).toISOString(), timezone)} ·
-            issued {formatFullDateTime(new Date(session.iat * 1000).toISOString(), timezone)} · 12h
-            lifetime
-          </span>
-        </div>
-      </div>
-      <div className="setting-row">
-        <div>
-          <div className="setting-label">Timezone</div>
-          <div className="setting-desc">All dates and times are rendered in this zone.</div>
-        </div>
-        <div className="setting-control">
-          <div className="value-readonly">
-            <span>{timezone}</span>
-            <span className="badge">Fixed</span>
-          </div>
-        </div>
-      </div>
-      <div className="settings-footer">
-        <span className="save-state">
-          Sessions are stateless; signing out clears this browser only.
-        </span>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={signOut} disabled={signingOut}>
-          <Icon name="logout" size={13} />
-          Sign out
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function AppearanceSection({
-  theme,
-  onChange,
-}: {
-  theme: ThemePreference;
-  onChange: (theme: ThemePreference) => void;
-}) {
-  const notify = useToast();
-  const [saving, setSaving] = useState(false);
-
   const options: { value: ThemePreference; label: string; icon: "sun" | "moon" | "monitor" }[] = [
     { value: "light", label: "Light", icon: "sun" },
     { value: "dark", label: "Dark", icon: "moon" },
@@ -832,11 +608,11 @@ function AppearanceSection({
   ];
 
   async function apply(next: ThemePreference) {
-    if (next === theme || saving) return;
+    if (next === theme || savingTheme) return;
     const previous = theme;
-    setSaving(true);
+    setSavingTheme(true);
     document.documentElement.dataset.theme = next;
-    onChange(next);
+    onThemeChange(next);
     try {
       const response = await fetch("/api/theme", {
         method: "POST",
@@ -847,32 +623,25 @@ function AppearanceSection({
       if (!response.ok) throw new Error("Theme was not persisted");
     } catch (cause) {
       document.documentElement.dataset.theme = previous;
-      onChange(previous);
+      onThemeChange(previous);
       notify({
         kind: "error",
         title: "Theme not saved",
         message: cause instanceof Error ? cause.message : undefined,
       });
     } finally {
-      setSaving(false);
+      setSavingTheme(false);
     }
   }
 
   return (
-    <section className="card settings-card" id="appearance">
-      <header className="card-head">
-        <div className="card-heading">
-          <h2 className="card-title">Appearance</h2>
-          <p className="card-sub">Stored on this browser as a preference cookie.</p>
-        </div>
-      </header>
+    <section className="section" id="account">
+      <div className="section-head">
+        <h2>Account</h2>
+      </div>
+
       <div className="setting-row">
-        <div>
-          <div className="setting-label">Theme</div>
-          <div className="setting-desc">
-            Light and dark are tuned separately. System follows the operating system.
-          </div>
-        </div>
+        <div className="setting-label">Appearance</div>
         <div className="setting-control">
           <div className="segmented" role="group" aria-label="Theme preference">
             {options.map((option) => (
@@ -881,7 +650,7 @@ function AppearanceSection({
                 type="button"
                 aria-pressed={theme === option.value}
                 onClick={() => apply(option.value)}
-                disabled={saving}
+                disabled={savingTheme}
               >
                 <Icon name={option.icon} size={13} />
                 {option.label}
@@ -890,18 +659,57 @@ function AppearanceSection({
           </div>
         </div>
       </div>
+
       <div className="setting-row">
         <div>
-          <div className="setting-label">Language</div>
-          <div className="setting-desc">The interface is English; dates use day-month order.</div>
-        </div>
-        <div className="setting-control">
-          <div className="value-readonly">
-            <span>English</span>
-            <span className="badge">Fixed</span>
+          <div className="setting-label">Operator</div>
+          <div className="setting-meta">
+            {account.name} · {account.email}
           </div>
         </div>
+        <div className="setting-control setting-control-end">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={signOut}
+            disabled={signingOut}
+          >
+            <Icon name="logout" size={13} />
+            Sign out
+          </button>
+        </div>
       </div>
+
+      <details className="details">
+        <summary>Session</summary>
+        <div className="details-body">
+          <div className="kv">
+            <div className="kv-row">
+              <span className="kv-key">Two-factor</span>
+              <span className="kv-value">
+                <span className="status-line">
+                  <span className="dot dot-success" />
+                  TOTP enabled
+                </span>
+              </span>
+            </div>
+            <div className="kv-row">
+              <span className="kv-key">Session</span>
+              <span className="kv-value mono">{session.sid.slice(0, 12)}…</span>
+            </div>
+            <div className="kv-row">
+              <span className="kv-key">Expires</span>
+              <span className="kv-value">
+                {formatFullDateTime(new Date(session.exp * 1000).toISOString(), timezone)}
+              </span>
+            </div>
+            <div className="kv-row">
+              <span className="kv-key">Timezone</span>
+              <span className="kv-value">{timezone}</span>
+            </div>
+          </div>
+        </div>
+      </details>
     </section>
   );
 }
@@ -938,7 +746,7 @@ export function SettingsView({
       const data = await apiGet<{ devices: Device[] }>("/api/settings/devices");
       setDevices(data.devices);
     } catch {
-      // The section shows an empty state on the next render if the call fails.
+      // Keep the last known list; the empty state covers the first load.
     }
   }, [connected]);
 
@@ -994,218 +802,145 @@ export function SettingsView({
     }
   }
 
-  const streamEnabled = connected && health.capabilities.events;
   const enabledCapabilities = CAPABILITY_LABELS.filter(
     ({ key }) => health.capabilities[key],
-  ).length;
+  );
+  const streamEnabled = connected && health.capabilities.events;
 
   return (
-    <>
-      <div className="settings-layout">
-        <nav className="settings-nav" aria-label="Settings sections">
-          <a href="#connection">Connection</a>
-          <a href="#devices">Devices</a>
-          <a href="#backup-policy">Backups</a>
-          <a href="#account">Account</a>
-          <a href="#appearance">Appearance</a>
-        </nav>
+    <div className="settings-page">
+      <section className="section" id="connection">
+        <div className="section-head">
+          <h2>Connection</h2>
+          <span className="section-status">
+            <span
+              className={`dot ${
+                health.status === "connected"
+                  ? "dot-success"
+                  : health.status === "degraded"
+                    ? "dot-warning"
+                    : "dot-muted"
+              }`}
+            />
+            {health.mode === "mock" ? "Mock" : statusLabel(health.status)}
+          </span>
+        </div>
 
-        <div className="settings-content">
-          <section className="card settings-card" id="connection">
-            <header className="card-head">
-              <div className="card-heading">
-                <h2 className="card-title">Connection</h2>
-                <p className="card-sub">
-                  Handshake state and capabilities reported by the Unrift adapter.
-                </p>
-              </div>
-              <div className="card-actions">
-                <span
-                  className={`badge ${
-                    health.mode === "mock"
-                      ? "badge-warning"
-                      : health.status === "connected"
-                        ? "badge-success"
-                        : health.status === "degraded"
-                          ? "badge-warning"
-                          : ""
-                  }`}
-                >
-                  {health.mode === "mock" ? "Test environment" : statusLabel(health.status)}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={recheck}
-                  disabled={checking}
-                >
-                  {checking ? <span className="spinner" /> : <Icon name="refresh" size={12} />}
-                  Recheck
-                </button>
-              </div>
-            </header>
-
-            <div className="setting-row">
-              <div>
-                <div className="setting-label">Mode</div>
-                <div className="setting-desc">
-                  Live reads a real Unrift instance. Mock is isolated test data.
-                </div>
-              </div>
-              <div className="setting-control">
-                <div className="value-readonly">
-                  <span>{modeLabel(health.mode)}</span>
-                  <span
-                    className={`dot ${
-                      health.status === "connected"
-                        ? "dot-success"
-                        : health.status === "degraded"
-                          ? "dot-warning"
-                          : "dot-muted"
-                    }`}
-                  />
-                </div>
-              </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-label">{health.endpointLabel ?? "Unrift adapter"}</div>
+            <div className="setting-meta">
+              {connected ? "Event stream active" : "Not connected"}
+              {health.latencyMs !== null ? ` · ${health.latencyMs} ms` : ""}
             </div>
+          </div>
+          <div className="setting-control setting-control-end">
+            <button
+              type="button"
+              className={`btn ${connected ? "btn-secondary" : "btn-primary"} btn-sm`}
+              onClick={recheck}
+              disabled={checking}
+            >
+              {checking ? <span className="spinner" /> : <Icon name="refresh" size={12} />}
+              {connected ? "Recheck" : "Connect"}
+            </button>
+          </div>
+        </div>
 
-            <div className="setting-row">
-              <div>
-                <div className="setting-label">Endpoint</div>
-                <div className="setting-desc">Configured by the deployment environment.</div>
+        <details className="details">
+          <summary>Details</summary>
+          <div className="details-body">
+            <div className="kv">
+              <div className="kv-row">
+                <span className="kv-key">Mode</span>
+                <span className="kv-value">{modeLabel(health.mode)}</span>
               </div>
-              <div className="setting-control">
-                <div className="value-readonly">
-                  <span className="mono value-readonly-text">
-                    {health.endpointLabel ?? "Not configured"}
-                  </span>
-                  <span className="inline-actions">
-                    <span className="badge badge-mono">{health.protocolVersion}</span>
-                    {health.endpointLabel ? (
-                      <CopyButton
-                        value={health.endpointLabel}
-                        label="Copy adapter endpoint"
-                        size={12}
-                        title="Copy endpoint"
-                      />
-                    ) : null}
-                  </span>
-                </div>
+              <div className="kv-row">
+                <span className="kv-key">Protocol</span>
+                <span className="kv-value mono">{health.protocolVersion}</span>
               </div>
-            </div>
-
-            <div className="setting-row">
-              <div>
-                <div className="setting-label">Health</div>
-                <div className="setting-desc">Latency and the SSE bridge to the adapter.</div>
+              <div className="kv-row">
+                <span className="kv-key">Endpoint</span>
+                <span className="kv-value mono">{health.endpointLabel ?? "Not configured"}</span>
               </div>
-              <div className="setting-control">
-                <div className="value-readonly">
-                  <span>{health.latencyMs !== null ? `${health.latencyMs} ms` : "—"}</span>
-                  <span className="status-line">
-                    <span
-                      className={`dot ${
-                        streamEnabled ? "dot-success" : health.capabilities.events ? "dot-warning" : "dot-muted"
-                      }`}
-                    />
-                    <span className="meta">
-                      {streamEnabled ? "Event stream active" : "Event stream inactive"}
-                    </span>
-                  </span>
-                </div>
-                <span className="field-hint">
+              <div className="kv-row">
+                <span className="kv-key">Handshake</span>
+                <span className="kv-value">
                   {health.lastHandshakeAt
-                    ? `Last handshake ${formatFullDateTime(health.lastHandshakeAt, timezone)}`
-                    : "No handshake recorded"}
+                    ? formatFullDateTime(health.lastHandshakeAt, timezone)
+                    : "None"}
+                </span>
+              </div>
+              <div className="kv-row">
+                <span className="kv-key">Stream</span>
+                <span className="kv-value">
+                  {!health.capabilities.events
+                    ? "Not available"
+                    : streamEnabled
+                      ? "Active"
+                      : "Inactive"}
+                </span>
+              </div>
+              <div className="kv-row">
+                <span className="kv-key">Capabilities</span>
+                <span className="kv-value">
+                  {enabledCapabilities.length} of {CAPABILITY_LABELS.length}
                 </span>
               </div>
             </div>
 
-            <div className="setting-row stacked">
-              <div>
-                <div className="setting-label">Capabilities</div>
-                <div className="setting-desc">
-                  {enabledCapabilities === 0
-                    ? "No capabilities are enabled until the handshake completes."
-                    : `${enabledCapabilities} of ${CAPABILITY_LABELS.length} capabilities enabled by the adapter.`}
-                </div>
-              </div>
-              <div className="setting-control">
-                <div className="pill-row">
-                  {CAPABILITY_LABELS.map((capability) => {
-                    const enabled = health.capabilities[capability.key];
-                    return (
-                      <span
-                        className={`badge ${enabled ? "badge-verified" : ""}`}
-                        key={capability.key}
-                        title={enabled ? "Available" : "Not available"}
-                      >
-                        {enabled ? <Icon name="check" size={10} /> : null}
-                        {capability.label}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            <p className="meta" style={{ marginTop: 12 }}>
+              {enabledCapabilities.length
+                ? enabledCapabilities.map((item) => item.label).join(" · ")
+                : "None enabled"}
+            </p>
 
             {health.mode === "unconfigured" ? (
-              <div className="card-body" style={{ padding: 15 }}>
-                <div className="callout callout-accent">
-                  <div className="callout-icon">
-                    <Icon name="info" size={15} />
+              <>
+                <div className="env-block" style={{ marginTop: 14 }}>
+                  <div className="env-block-head">
+                    <span>Environment</span>
+                    <CopyButton
+                      value={"UNRIFT_ADAPTER=http\nUNRIFT_BASE_URL=\nUNRIFT_API_TOKEN="}
+                      label="Copy environment template"
+                      size={12}
+                      title="Copy environment template"
+                    />
                   </div>
-                  <div className="callout-main">
-                    <div className="callout-title">Operator setup required</div>
-                    <div className="callout-text">
-                      This deployment has no Unrift endpoint. Set the adapter environment
-                      variables and redeploy — no credentials are entered in this interface.
-                    </div>
-                    <div className="env-block">
-                      <div className="env-block-head">
-                        <span>Environment</span>
-                        <CopyButton
-                          value={"UNRIFT_ADAPTER=http\nUNRIFT_BASE_URL=\nUNRIFT_API_TOKEN="}
-                          label="Copy environment template"
-                          size={12}
-                          title="Copy environment template"
-                        />
-                      </div>
-                      <div className="env-lines">
-                        {"UNRIFT_ADAPTER=http\nUNRIFT_BASE_URL=\nUNRIFT_API_TOKEN="}
-                      </div>
-                    </div>
+                  <div className="env-lines">
+                    {"UNRIFT_ADAPTER=http\nUNRIFT_BASE_URL=\nUNRIFT_API_TOKEN="}
                   </div>
                 </div>
-              </div>
-            ) : health.mode === "mock" ? (
-              <div className="card-body" style={{ padding: 15 }}>
-                <div className="callout">
-                  <div className="callout-icon">
-                    <Icon name="alert" size={15} />
-                  </div>
-                  <div className="callout-main">
-                    <div className="callout-title">Synthetic data</div>
-                    <div className="callout-text">
-                      The mock adapter is isolated from production. Pairing, devices and policy
-                      changes here reset with the process.
-                    </div>
-                  </div>
-                </div>
-              </div>
+                <p className="meta" style={{ marginTop: 8 }}>
+                  Set these in Vercel, then redeploy.
+                </p>
+              </>
             ) : null}
+            {health.mode === "mock" ? (
+              <p className="meta" style={{ marginTop: 12 }}>
+                Mock data resets with the process.
+              </p>
+            ) : null}
+          </div>
+        </details>
+      </section>
 
-            <PairingPanel enabled={connected && health.capabilities.pairing} onPaired={refreshDevices} />
-          </section>
+      <DevicesSection
+        devices={devices}
+        connected={connected}
+        pairingEnabled={connected && health.capabilities.pairing}
+        onRefresh={refreshDevices}
+      />
 
-          <DevicesSection devices={devices} connected={connected} onRefresh={refreshDevices} />
+      <PolicySection policy={policy} connected={connected} onPolicyChange={setPolicy} />
 
-          <PolicySection policy={policy} connected={connected} onPolicyChange={setPolicy} />
-
-          <AccountSection account={account} session={session} timezone={timezone} />
-
-          <AppearanceSection theme={theme} onChange={setTheme} />
-        </div>
-      </div>
-    </>
+      <AccountSection
+        account={account}
+        session={session}
+        timezone={timezone}
+        theme={theme}
+        onThemeChange={setTheme}
+      />
+    </div>
   );
 }

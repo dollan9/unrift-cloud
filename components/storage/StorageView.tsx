@@ -16,16 +16,10 @@ import type {
   RestorePreview,
   RestoreResult,
   SortDirection,
-  StorageCategory,
   StorageSummary,
 } from "@/lib/adapter/types";
 import { formatBytes, formatNumber, shortChecksum } from "@/lib/format/bytes";
-import {
-  formatDateOnly,
-  formatDateTime,
-  formatFullDateTime,
-  formatTime,
-} from "@/lib/format/time";
+import { formatDateTime, formatFullDateTime } from "@/lib/format/time";
 import { ApiError, apiGet, apiPost } from "@/lib/client/api";
 import { useUnriftEvents } from "@/lib/client/use-events";
 
@@ -48,35 +42,6 @@ async function pollJob<T>(
     await delay(900);
   }
   throw new ApiError("The job did not finish in time", 504, "JOB_TIMEOUT");
-}
-
-function CategoryRow({
-  category,
-  totalUsed,
-  timezone,
-}: {
-  category: StorageCategory;
-  totalUsed: number;
-  timezone: string;
-}) {
-  const pct = totalUsed > 0 ? Math.max(1, Math.round((category.bytes / totalUsed) * 100)) : 0;
-  return (
-    <div className="row-item">
-      <div className="row-icon">
-        <Icon name="folder" size={12} />
-      </div>
-      <div className="row-main">
-        <div className="row-title">{category.name}</div>
-      </div>
-      <div className="row-side">
-        <span className="tabular text-strong">{formatBytes(category.bytes, 1)}</span>
-        <span className="row-time">
-          {pct}% · {formatNumber(category.fileCount)} objects ·{" "}
-          {formatDateOnly(category.lastModifiedAt, timezone)}
-        </span>
-      </div>
-    </div>
-  );
 }
 
 function Explorer({ timezone }: { timezone: string }) {
@@ -167,15 +132,13 @@ function Explorer({ timezone }: { timezone: string }) {
   const end = listing ? page * PAGE_SIZE + entries.length : 0;
 
   return (
-    <section className="card">
-      <header className="card-head">
-        <div className="card-heading">
-          <h2 className="card-title">Explorer</h2>
-          <p className="card-sub">
-            Read-only hierarchy. Downloads are streamed and checksum-verified by the adapter.
-          </p>
-        </div>
-      </header>
+    <section className="section">
+      <div className="section-head">
+        <h2>Explorer</h2>
+        <span className="section-meta">
+          {listing ? `${formatNumber(listing.total)} objects` : null}
+        </span>
+      </div>
 
       <div className="explorer-toolbar">
         <nav className="breadcrumbs" aria-label="Breadcrumbs">
@@ -261,14 +224,13 @@ function Explorer({ timezone }: { timezone: string }) {
                     <Icon name={sortIcon("modified")} size={11} className="sort-indicator" />
                   </button>
                 </th>
-                <th>Status</th>
                 <th aria-label="Download" />
               </tr>
             </thead>
             <tbody>
               {loading && !entries.length ? (
                 <tr>
-                  <td colSpan={5}>
+                  <td colSpan={4}>
                     <div className="table-empty">
                       <span className="spinner" />
                       Loading folder…
@@ -279,7 +241,7 @@ function Explorer({ timezone }: { timezone: string }) {
 
               {!loading && !entries.length ? (
                 <tr>
-                  <td colSpan={5}>
+                  <td colSpan={4}>
                     <div className="table-empty">
                       {search
                         ? `No objects match “${search}” in this folder.`
@@ -297,6 +259,11 @@ function Explorer({ timezone }: { timezone: string }) {
                       <Icon name={directory ? "folder" : "file"} size={14} />
                     </span>
                     <span className="entry-label">{entry.name}</span>
+                    {!directory && !entry.verified ? (
+                      <span className="entry-flag" title="Unverified">
+                        <span className="dot dot-warning" />
+                      </span>
+                    ) : null}
                   </>
                 );
                 return (
@@ -320,16 +287,6 @@ function Explorer({ timezone }: { timezone: string }) {
                     </td>
                     <td className="cell-nowrap" data-label="Modified">
                       {formatDateTime(entry.modifiedAt, timezone)}
-                    </td>
-                    <td data-label="Status">
-                      <span className="status-line">
-                        <span
-                          className={`dot ${entry.verified ? "dot-success" : "dot-warning"}`}
-                        />
-                        <span className="meta">
-                          {entry.verified ? "Verified" : "Unverified"}
-                        </span>
-                      </span>
                     </td>
                     <td className="cell-actions">
                       {directory ? (
@@ -406,7 +363,7 @@ function Explorer({ timezone }: { timezone: string }) {
   );
 }
 
-function IntegrityPanel({ notify }: { notify: (message: string) => void }) {
+function IntegrityAction({ notify }: { notify: (message: string) => void }) {
   const [job, setJob] = useState<Job<IntegrityReport> | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -436,95 +393,39 @@ function IntegrityPanel({ notify }: { notify: (message: string) => void }) {
   const report = job?.status === "completed" ? job.result : null;
 
   return (
-    <section className="card" id="integrity">
-      <header className="card-head">
-        <div className="card-heading">
-          <h2 className="card-title">Integrity</h2>
-          <p className="card-sub">Checksum sweep across the archive.</p>
-        </div>
-        <div className="card-actions">
-          {report ? (
-            <span
-              className={`badge ${report.mismatches === 0 ? "badge-success" : "badge-warning"}`}
-            >
-              {report.mismatches === 0 ? "Clean" : `${report.mismatches} mismatches`}
-            </span>
-          ) : null}
-        </div>
-      </header>
-      <div className="card-body">
-        {job ? (
-          <>
-            <div className="progress-line">
-              <div className="meter">
-                <div
-                  className={`meter-fill ${job.status === "failed" ? "danger" : ""}`}
-                  style={{ width: `${Math.max(2, job.progress)}%` }}
-                />
-              </div>
-              <span className="progress-label tabular">{job.progress}%</span>
-            </div>
-            <p className="meta" style={{ marginTop: 8 }}>
-              {job.status === "completed"
-                ? `Scanned ${formatNumber(report?.scanned ?? 0)} objects · ${formatBytes(report?.bytesChecked ?? 0, 1)} checked`
-                : job.status === "failed"
-                  ? job.error ?? "The check failed"
-                  : "Hashing objects — this can take a moment."}
-            </p>
-            {report && report.findings.length ? (
-              <div className="table-wrap" style={{ marginTop: 12 }}>
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Object</th>
-                      <th>Finding</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.findings.slice(0, 8).map((finding) => (
-                      <tr key={`${finding.path}-${finding.issue}`}>
-                        <td className="cell-mono">{finding.path}</td>
-                        <td>{finding.issue}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
-            {report && report.findings.length === 0 ? (
-              <p className="meta" style={{ marginTop: 8 }}>
-                Every checked object matched its recorded checksum.
-              </p>
-            ) : null}
-          </>
-        ) : (
-          <p className="meta">
-            Run a sweep to compare stored objects against their SHA-256 checksums. Nothing is
-            written or repaired by this check.
-          </p>
-        )}
-
-        {error ? (
-          <p className="form-error" role="alert" style={{ marginTop: 10 }}>
-            {error}
-          </p>
-        ) : null}
-      </div>
-      <div className="card-foot">
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={run}
-          disabled={running}
+    <div className="integrity-line">
+      <button type="button" className="btn btn-ghost btn-sm" onClick={run} disabled={running}>
+        {running ? <span className="spinner" /> : <Icon name="shield" size={13} />}
+        {running ? "Checking\u2026" : "Run integrity check"}
+      </button>
+      {running && job ? <span className="integrity-progress tabular">{job.progress}%</span> : null}
+      {report ? (
+        <span
+          className={`badge ${report.mismatches === 0 ? "badge-success" : "badge-warning"}`}
         >
-          {running ? <span className="spinner" /> : <Icon name="shield" size={13} />}
-          {running ? "Checking…" : "Run integrity check"}
-        </button>
-        {job?.startedAt ? (
-          <span className="meta">Started {formatTime(job.startedAt, "Europe/Stockholm")}</span>
-        ) : null}
-      </div>
-    </section>
+          {report.mismatches === 0 ? "Clean" : `${report.mismatches} mismatches`}
+        </span>
+      ) : null}
+      {report && report.findings.length ? (
+        <details className="details">
+          <summary>Details</summary>
+          <div className="details-body">
+            <ul className="finding-list">
+              {report.findings.slice(0, 8).map((finding) => (
+                <li key={`${finding.path}-${finding.issue}`}>
+                  <span className="mono">{finding.path}</span>
+                  <span>{finding.issue}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      ) : null}
+      {job?.status === "failed" ? (
+        <span className="form-error">{job.error ?? "The check failed"}</span>
+      ) : null}
+      {error ? <span className="form-error">{error}</span> : null}
+    </div>
   );
 }
 
@@ -885,215 +786,106 @@ export function StorageView({
 
   return (
     <>
-      <div className="storage-grid">
-        <section className="card span-2">
-          <header className="card-head">
-            <div className="card-heading">
-              <h2 className="card-title">Capacity</h2>
-              <p className="card-sub">
-                Measured by the Unrift adapter at {formatDateTime(summary.updatedAt, timezone)}.
-              </p>
-            </div>
-            <div className="card-actions">
-              <span className="status-line">
-                <span
-                  className={`dot ${
-                    stream === "live" ? "dot-success" : stream === "offline" ? "dot-muted" : "dot-warning"
-                  }`}
-                />
-                <span className="meta status-text keep-status">
-                  {stream === "live" ? "Live" : stream === "offline" ? "Offline" : "Connecting"}
-                </span>
-              </span>
-            </div>
-          </header>
-          <div className="card-body">
-            <div className="split-grid">
-              <div className="capacity-summary">
-                <div className="metric-label">Used</div>
-                <div className="capacity-value tabular">{formatBytes(summary.usedBytes, 1)}</div>
-                <div className="metric-meta">
-                  of {formatBytes(summary.totalBytes, 1)} · {formatBytes(summary.freeBytes, 1)} free
-                </div>
-                <div className="meter capacity-meter">
-                  <div
-                    className={`meter-fill ${
-                      alertThresholdPct !== null && usedPct > alertThresholdPct ? "warning" : ""
-                    }`}
-                    style={{ width: `${usedPct}%` }}
-                  />
-                </div>
-                <div className="meter-legend">
-                  <span>{usedPct}% of capacity</span>
-                  {alertThresholdPct !== null ? (
-                    <span>Alert threshold {alertThresholdPct}%</span>
-                  ) : null}
-                </div>
-
-                <div className="capacity-facts">
-                  <div>
-                    <span>Objects</span>
-                    <strong className="tabular">{formatNumber(totalObjects)}</strong>
-                  </div>
-                  <div>
-                    <span>Categories</span>
-                    <strong className="tabular">{summary.categories.length}</strong>
-                  </div>
-                  <div>
-                    <span>Free</span>
-                    <strong className="tabular">{formatBytes(summary.freeBytes, 1)}</strong>
-                  </div>
-                  <div>
-                    <span>Alert at</span>
-                    <strong className="tabular">
-                      {alertThresholdPct !== null ? `${alertThresholdPct}%` : "—"}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-              <div>
-                <div className="section-label">By category</div>
-                <div className="row-list">
-                  {summary.categories.map((category) => (
-                    <CategoryRow
-                      key={category.id}
-                      category={category}
-                      totalUsed={summary.usedBytes}
-                      timezone={timezone}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
+      <section className="storage-overview">
+        <div className="storage-capacity">
+          <div className="storage-capacity-top">
+            <span className="metric-label">Used</span>
+            <span className="storage-capacity-meta">
+              {usedPct}% · {formatBytes(summary.freeBytes, 1)} free
+            </span>
           </div>
-        </section>
+          <div className="storage-capacity-value">
+            <strong className="tabular">{formatBytes(summary.usedBytes, 1)}</strong>
+            <span>of {formatBytes(summary.totalBytes, 1)}</span>
+          </div>
+          <div className="meter">
+            <div
+              className={`meter-fill ${
+                alertThresholdPct !== null && usedPct > alertThresholdPct ? "warning" : ""
+              }`}
+              style={{ width: `${usedPct}%` }}
+            />
+          </div>
+        </div>
+        <div className="storage-side">
+          <div className="storage-fact">
+            <span>Objects</span>
+            <strong className="tabular">{formatNumber(totalObjects)}</strong>
+          </div>
+          <IntegrityAction notify={(message) => notify({ kind: "success", title: message })} />
+        </div>
+      </section>
 
-        <Explorer timezone={timezone} />
+      <Explorer timezone={timezone} />
 
-        <div className="section-stack">
-          <IntegrityPanel notify={(message) => notify({ kind: "success", title: message })} />
-
-          <section className="card">
-            <header className="card-head">
-              <div className="card-heading">
-                <h2 className="card-title">Restore policy</h2>
-                <p className="card-sub">How restores are applied.</p>
-              </div>
-            </header>
-            <div className="card-body" style={{ paddingTop: 10 }}>
-              <div className="kv">
-                <div className="kv-row">
-                  <span className="kv-key">Mode</span>
-                  <span className="kv-value">Replace conflicts</span>
-                </div>
-                <div className="kv-row">
-                  <span className="kv-key">Idempotency</span>
-                  <span className="kv-value">Per attempt</span>
-                </div>
-                <div className="kv-row">
-                  <span className="kv-key">Verification</span>
-                  <span className="kv-value">SHA-256 per object</span>
-                </div>
-              </div>
-            </div>
-            <div className="card-foot">
-              <span className="meta">
-                Restores run on the Unrift side; this panel only requests them.
-              </span>
-            </div>
-          </section>
+      <section className="section" id="backups">
+        <div className="section-head">
+          <h2>Backups</h2>
+          <span className="section-meta">
+            {backupTotal !== null ? `${backupTotal} total` : null}
+          </span>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={reloadBackups}
+            aria-label="Refresh backups"
+            title="Refresh backups"
+          >
+            <Icon name="refresh" size={14} />
+          </button>
         </div>
 
-        <section className="card span-2" id="backups">
-          <header className="card-head">
-            <div className="card-heading">
-              <h2 className="card-title">Backups</h2>
-              <p className="card-sub">
-                Snapshot history with integrity state. Restores require a preview first.
-              </p>
-            </div>
-            <div className="card-actions">
-              {backupTotal !== null ? <span className="badge">{backupTotal} total</span> : null}
-              <button
-                type="button"
-                className="icon-button"
-                onClick={reloadBackups}
-                aria-label="Refresh backups"
-                title="Refresh backups"
-              >
-                <Icon name="refresh" size={14} />
-              </button>
-            </div>
-          </header>
-
-          {backupsError ? (
-            <div className="card-body">
-              <div className="callout">
-                <div className="callout-icon">
-                  <Icon name="alert" size={15} />
-                </div>
-                <div className="callout-main">
-                  <div className="callout-title">Backup history unavailable</div>
-                  <div className="callout-text">{backupsError}</div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="table-wrap">
-              <table className="table backups-table">
-                <thead>
-                  <tr>
-                    <th {...backupSortProps("created")}>
-                      <button type="button" className="sort" onClick={() => toggleBackupSort("created")}>
-                        Created
-                        <Icon name={backupSortIcon("created")} size={11} className="sort-indicator" />
-                      </button>
-                    </th>
-                    <th>Type</th>
-                    <th className="cell-right" {...backupSortProps("size")}>
-                      <button type="button" className="sort" onClick={() => toggleBackupSort("size")}>
-                        Size
-                        <Icon name={backupSortIcon("size")} size={11} className="sort-indicator" />
-                      </button>
-                    </th>
-                    <th className="cell-right" {...backupSortProps("files")}>
-                      <button type="button" className="sort" onClick={() => toggleBackupSort("files")}>
-                        Files
-                        <Icon name={backupSortIcon("files")} size={11} className="sort-indicator" />
-                      </button>
-                    </th>
-                    <th {...backupSortProps("status")}>
-                      <button type="button" className="sort" onClick={() => toggleBackupSort("status")}>
-                        Status
-                        <Icon name={backupSortIcon("status")} size={11} className="sort-indicator" />
-                      </button>
-                    </th>
-                    <th {...backupSortProps("integrity")}>
-                      <button type="button" className="sort" onClick={() => toggleBackupSort("integrity")}>
-                        Integrity
-                        <Icon name={backupSortIcon("integrity")} size={11} className="sort-indicator" />
-                      </button>
-                    </th>
-                    <th aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {backups.map((backup) => (
-                    <tr key={backup.id}>
-                      <td className="cell-nowrap">
-                        <div className="cell-strong">{formatDateTime(backup.createdAt, timezone)}</div>
-                        <div className="cell-mono meta">{backup.id}</div>
-                      </td>
-                      <td data-label="Type">
-                        <span className="badge">
-                          {backup.type === "pre-restore"
-                            ? "Pre-restore"
-                            : backup.type.charAt(0).toUpperCase() + backup.type.slice(1)}
-                        </span>
-                      </td>
-                      <td className="cell-right tabular" data-label="Size">{formatBytes(backup.bytes, 1)}</td>
-                      <td className="cell-right tabular" data-label="Files">{formatNumber(backup.fileCount)}</td>
-                      <td data-label="Status">
+        {backupsError ? (
+          <div className="inline-error">
+            <Icon name="alert" size={14} />
+            {backupsError}
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table className="table backups-table">
+              <thead>
+                <tr>
+                  <th {...backupSortProps("created")}>
+                    <button type="button" className="sort" onClick={() => toggleBackupSort("created")}>
+                      Created
+                      <Icon name={backupSortIcon("created")} size={11} className="sort-indicator" />
+                    </button>
+                  </th>
+                  <th className="cell-right" {...backupSortProps("size")}>
+                    <button type="button" className="sort" onClick={() => toggleBackupSort("size")}>
+                      Size
+                      <Icon name={backupSortIcon("size")} size={11} className="sort-indicator" />
+                    </button>
+                  </th>
+                  <th className="cell-right" {...backupSortProps("files")}>
+                    <button type="button" className="sort" onClick={() => toggleBackupSort("files")}>
+                      Files
+                      <Icon name={backupSortIcon("files")} size={11} className="sort-indicator" />
+                    </button>
+                  </th>
+                  <th {...backupSortProps("status")}>
+                    <button type="button" className="sort" onClick={() => toggleBackupSort("status")}>
+                      Status
+                      <Icon name={backupSortIcon("status")} size={11} className="sort-indicator" />
+                    </button>
+                  </th>
+                  <th aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {backups.map((backup) => (
+                  <tr key={backup.id}>
+                    <td className="cell-nowrap cell-strong">
+                      {formatDateTime(backup.createdAt, timezone)}
+                    </td>
+                    <td className="cell-right tabular" data-label="Size">
+                      {formatBytes(backup.bytes, 1)}
+                    </td>
+                    <td className="cell-right tabular" data-label="Files">
+                      {formatNumber(backup.fileCount)}
+                    </td>
+                    <td data-label="Status">
+                      <span className="status-cell">
                         <span className="status-line">
                           <span
                             className={`dot ${
@@ -1106,88 +898,90 @@ export function StorageView({
                           />
                           {backup.status.charAt(0).toUpperCase() + backup.status.slice(1)}
                         </span>
-                      </td>
-                      <td data-label="Integrity">
                         <span
-                          className={`badge ${
-                            backup.integrity === "verified"
-                              ? "badge-verified"
-                              : backup.integrity === "unverified"
-                                ? "badge-warning"
-                                : "badge"
-                          }`}
+                          className={`integrity-mark ${backup.integrity}`}
+                          title={`Integrity ${backup.integrity}`}
                         >
-                          {backup.integrity.charAt(0).toUpperCase() + backup.integrity.slice(1)}
+                          <Icon
+                            name={
+                              backup.integrity === "verified"
+                                ? "check"
+                                : backup.integrity === "unverified"
+                                  ? "alert"
+                                  : "clock"
+                            }
+                            size={12}
+                          />
                         </span>
-                      </td>
-                      <td className="cell-actions">
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => setSelected(backup)}
-                          disabled={backup.status !== "completed"}
-                        >
-                          <Icon name="restore" size={12} />
-                          Preview
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                      </span>
+                    </td>
+                    <td className="cell-actions">
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setSelected(backup)}
+                        disabled={backup.status !== "completed"}
+                      >
+                        <Icon name="restore" size={12} />
+                        Preview
+                      </button>
+                    </td>
+                  </tr>
+                ))}
 
-                  {!backups.length && backupsLoading ? (
-                    <tr>
-                      <td colSpan={7}>
-                        <div className="table-empty">
-                          <span className="spinner" />
-                          Loading backups…
-                        </div>
-                      </td>
-                    </tr>
-                  ) : null}
+                {!backups.length && backupsLoading ? (
+                  <tr>
+                    <td colSpan={5}>
+                      <div className="table-empty">
+                        <span className="spinner" />
+                        Loading backups…
+                      </div>
+                    </td>
+                  </tr>
+                ) : null}
 
-                  {!backups.length && !backupsLoading ? (
-                    <tr>
-                      <td colSpan={7}>
-                        <div className="table-empty">No backups recorded.</div>
-                      </td>
-                    </tr>
-                  ) : null}
-                </tbody>
-              </table>
-            </div>
-          )}
+                {!backups.length && !backupsLoading ? (
+                  <tr>
+                    <td colSpan={5}>
+                      <div className="table-empty">No backups recorded.</div>
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-          <div className="pagination">
-            <span>
-              Showing {backups.length} of {backupTotal ?? backups.length}
-            </span>
-            <div className="pagination-actions">
-              {backupCursor ? (
-                <button
-                  type="button"
-                  onClick={reloadBackups}
-                  disabled={backupsLoading}
-                  aria-label="Back to newest"
-                  title="Back to newest"
-                >
-                  <Icon name="chevron-left" size={14} />
-                </button>
-              ) : null}
+        <div className="pagination">
+          <span>
+            Showing {backups.length} of {backupTotal ?? backups.length}
+          </span>
+          <div className="pagination-actions">
+            {backupCursor ? (
+              <button
+                type="button"
+                onClick={reloadBackups}
+                disabled={backupsLoading}
+                aria-label="Back to newest"
+                title="Back to newest"
+              >
+                <Icon name="chevron-left" size={14} />
+              </button>
+            ) : null}
+            {backupNextCursor ? (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  if (backupNextCursor) setBackupCursor(backupNextCursor);
-                }}
-                disabled={!backupNextCursor || backupsLoading}
+                onClick={() => setBackupCursor(backupNextCursor)}
+                disabled={backupsLoading}
               >
                 Load older
                 <Icon name="chevron-down" size={12} />
               </button>
-            </div>
+            ) : null}
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
       <RestoreDialog
         backup={selected}

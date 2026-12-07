@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { StorageDisconnected } from "@/components/storage/StorageDisconnected";
 import { StorageView } from "@/components/storage/StorageView";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -50,15 +49,7 @@ export default async function StoragePage() {
   if (!summary) {
     return (
       <>
-        <PageHeader
-          eyebrow="Storage"
-          title="Storage"
-          subtitle="Capacity, explorer, backups and integrity. Read-only."
-        >
-          <Link href="/settings#connection" className="btn btn-secondary btn-sm">
-            Connection settings
-          </Link>
-        </PageHeader>
+        <PageHeader title="Storage" />
         <div className="page-body">
           <StorageDisconnected health={health} />
         </div>
@@ -68,13 +59,7 @@ export default async function StoragePage() {
 
   return (
     <>
-      <PageHeader
-        eyebrow="Storage"
-        title="Storage"
-        subtitle="Capacity, explorer, backups and integrity — everything is read through the Unrift adapter."
-      >
-        <span className="badge badge-mono">Read-only</span>
-      </PageHeader>
+      <PageHeader title="Storage" />
       <div className="page-body">
         <StorageView
           summary={summary}

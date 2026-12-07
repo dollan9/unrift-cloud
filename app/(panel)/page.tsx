@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { DateNav } from "@/components/home/DateNav";
 import { HomeDisconnected } from "@/components/home/HomeDisconnected";
 import { HomeView } from "@/components/home/HomeView";
@@ -62,16 +61,11 @@ export default async function HomePage({
     return (
       <>
         <PageHeader
-          eyebrow="Daily overview"
-          title="Not connected"
-          subtitle="No Unrift instance is linked to this panel yet. Nothing is simulated."
-        >
-          <Link href="/settings#connection" className="btn btn-secondary btn-sm">
-            Connection settings
-          </Link>
-        </PageHeader>
+          title="Today"
+          subtitle={formatDayLabel(date, timezone)}
+        />
         <div className="page-body">
-          <HomeDisconnected health={health} />
+          <HomeDisconnected />
         </div>
       </>
     );
@@ -80,18 +74,18 @@ export default async function HomePage({
   return (
     <>
       <PageHeader
-        eyebrow="Daily overview"
         title={isToday ? "Today" : formatDayLabel(date, timezone)}
         subtitle={
           <>
-            {formatDayLabel(date, timezone)} · {timezone} · Updated {formatTime(overview.generatedAt, timezone)}
+            {formatDayLabel(date, timezone)} · {formatTime(overview.generatedAt, timezone)}
           </>
         }
       >
+        {health.mode === "mock" ? <span className="badge">Mock</span> : null}
         <DateNav date={date} today={today} timezone={timezone} />
       </PageHeader>
       <div className="page-body">
-        <HomeView overview={overview} health={health} timezone={timezone} />
+        <HomeView overview={overview} timezone={timezone} />
       </div>
     </>
   );

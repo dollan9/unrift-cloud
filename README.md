@@ -18,9 +18,9 @@ is used for local development and the automated test suite.
 | Route       | Purpose |
 | ----------- | ------- |
 | `/login`    | Password + TOTP sign-in. The only public route. |
-| `/`         | Daily overview: projects, agents, verified/unverified work, knowledge, lessons, decisions, storage, connection and backup health, with date navigation. |
-| `/storage`  | Capacity, categories, read-only hierarchical explorer, checksum-verified downloads, backup history, integrity checks, guarded restore flow. |
-| `/settings` | Connection handshake, device pairing and revocation, backup policy (versioned with `If-Match`), account, TOTP status, session, theme and timezone. |
+| `/`         | Daily overview: one metric row, a compact activity list and project rows, with date navigation. |
+| `/storage`  | One capacity strip, a read-only hierarchical explorer, a backup table with inline integrity state, and a guarded restore flow. |
+| `/settings` | Four flat sections: connection (Connect/Recheck), devices and pairing, backup policy, and account/theme. Advanced details collapse. |
 
 There are exactly three panel pages. `/robots.txt` is also served.
 
@@ -35,28 +35,33 @@ information first, decoration last.
   tabular numerals. There are no display or hero headings inside the panel.
 - **Surfaces**: a neutral gray ramp with 1 px hairline borders, 6 px radius and
   no card shadows. Light and dark use separate, hand-tuned tokens.
-- **Density**: 4/8 px vertical rhythm, compact lists, rows and tables, and a
-  12 px gap between sections. Sections are separated by hairlines rather than
-  large rounded containers.
+- **Density**: 4/8 px vertical rhythm, compact rows and tables. Pages use two to
+  four flat sections separated by whitespace and a single hairline. There are no
+  cards inside cards and no border around every block.
+- **Text budget**: no explanatory paragraphs in the interface. One line carries
+  one sentence of roughly eight words or fewer; setup notes, capabilities,
+  sessions and policy detail live behind `<details>` expanders.
 - **Icons**: a single Lucide set at 16 px with a 1.5 stroke, wrapped in one
   `Icon` component. No emoji or mixed icon libraries.
 - **Motion**: 120–160 ms ease-out on hover, focus and expand transitions only;
   no decorative loops. The usage meter updates without animation.
 - **States**: visible focus rings, row hover, server-side sortable columns
-  (`aria-sort`), copy buttons for endpoints, environment templates and session
-  IDs, and deliberate disconnected states with a checklist, protocol status and
-  next steps instead of empty panels.
+  (`aria-sort`), and disconnected states that centre on one short sentence, one
+  primary Connect action and a setup expander instead of empty panels.
 
 The base layer lives in `app/globals.css`; the current craft pass is in
 `app/craft.css`, imported immediately after it.
 
 ### Design QA
 
-The final pass was reviewed in Chromium at 1440×900 and 390×844 in both
-themes across login, Home, Storage and Settings, including the disconnected
-production state. The 16 production screenshots are captured from the
-production build with no adapter configured, so they show exactly what the
-deployed panel renders; mock-mode QA rounds are kept separately.
+The final simplification pass was reviewed in Chromium at 1440×900 and 390×844
+in both themes across login, Home, Storage and Settings, in the connected mock
+state and the disconnected production state, over four 16-image rounds. Visible
+text dropped by 58–78% between the previous pass and this one (Home 408 → 91
+words on desktop, Storage 392 → 162, Settings 437 → 106; login 88 → 29), and
+every card panel was removed. The 16 production screenshots are captured from
+the deployed build with no adapter configured; mock-mode rounds are kept
+separately.
 
 ## Architecture
 
@@ -176,20 +181,20 @@ Verified on 2026-12-07:
   accessibility 100, best practices 100 on login/home/storage/settings. CLS 0,
   LCP 0.77–0.91 s. The single non-100 performance score is runtime variance, not a
   layout or payload regression.
-- **Visual review**: repeated 16-image desktop/mobile, light/dark rounds in a
-  real Chromium browser, each critiqued for hierarchy, alignment, typography,
-  spacing and proportion before the next fix. This pass replaced the rounded
-  card/shadow treatment with hairlines and a neutral surface ramp, rebuilt the
-  type scale around tabular numerals, removed decorative motion, compacted the
-  mobile tables and device list, moved the live-status label out of the mobile
-  clipping rule, added server-side sortable columns, and rebuilt the disconnected
-  Home/Storage/Settings states around activation checklists and protocol status.
+- **Visual review**: four 16-image desktop/mobile, light/dark rounds in a real
+  Chromium browser, each critiqued as "would a senior designer cut something
+  here?" before the next fix. This pass removed the activation checklists,
+  capability chips, restore-policy panel, duplicate status labels, backup type
+  and ID metadata, and the settings side navigation; rebuilt Home as a metric
+  row plus activity and project lists; rebuilt Storage as capacity + explorer +
+  backups; collapsed settings detail into expanders; and reworked the
+  disconnected states into a centred single action.
 
 Screenshots (final): the 16-image production matrix is in
-`/data/shared/unrift-cloud-delivery/screenshots/production/` (deployed
-disconnected state) and the mock QA rounds are in
-`/data/shared/unrift-cloud-delivery/qa/`. They are delivered separately with
-file IDs.
+`/data/shared/unrift-cloud-delivery/screenshots/production-simplified/`
+(deployed disconnected state); mock and disconnected QA rounds are in
+`/data/shared/unrift-cloud-delivery/screenshots/sim-*`. They are delivered
+separately with file IDs.
 
 ## Live connection
 

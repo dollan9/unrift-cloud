@@ -4,14 +4,12 @@ import { AUTH_STATE } from "./helpers";
 test.use({ storageState: AUTH_STATE });
 
 test.describe("daily overview", () => {
-  test("shows verified and unverified work and supports date navigation", async ({ page }) => {
+  test("shows the day overview and supports date navigation", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Today");
-    await expect(page.getByText("Test environment").first()).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Verified work" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Unverified" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Knowledge & decisions" })).toBeVisible();
-    await expect(page.getByText("Backup health")).toBeVisible();
+    await expect(page.getByText("Data added")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
 
     await page.getByRole("button", { name: "Previous day" }).click();
     await expect(page).toHaveURL(/\?date=\d{4}-\d{2}-\d{2}/);
@@ -26,7 +24,7 @@ test.describe("storage", () => {
   test("explores folders, paginates, downloads, checks integrity and restores", async ({ page }) => {
     test.setTimeout(120_000);
     await page.goto("/storage");
-    await expect(page.getByRole("heading", { name: "Capacity" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Storage", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Explorer" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Backups" })).toBeVisible();
 
@@ -95,6 +93,7 @@ test.describe("settings", () => {
     await expect(page.getByText(/^v\d+$/).first()).toBeVisible();
 
     // Pairing issues a one-time code and late-claims a mock device.
+    await page.getByText("Pair a device", { exact: true }).click();
     await page.getByRole("button", { name: "Generate pairing code" }).click();
     const code = page.locator(".pairing-code strong");
     await expect(code).toHaveText(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
@@ -108,12 +107,12 @@ test.describe("storage sorting", () => {
     await page.goto("/storage");
     const header = page.locator(".backups-table thead th").first();
     await expect(header).toHaveAttribute("aria-sort", "descending");
-    const firstId = page.locator(".backups-table tbody tr").first().locator(".cell-mono");
-    await expect(firstId).toBeVisible();
-    const newest = await firstId.innerText();
+    const firstRow = page.locator(".backups-table tbody tr").first();
+    await expect(firstRow).toBeVisible();
+    const newest = await firstRow.innerText();
 
     await header.getByRole("button", { name: "Created" }).click();
     await expect(header).toHaveAttribute("aria-sort", "ascending");
-    await expect(page.locator(".backups-table tbody tr").first().locator(".cell-mono")).not.toHaveText(newest);
+    await expect(page.locator(".backups-table tbody tr").first()).not.toHaveText(newest);
   });
 });

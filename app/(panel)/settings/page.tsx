@@ -61,14 +61,7 @@ export default async function SettingsPage() {
 
   return (
     <>
-      <PageHeader
-        eyebrow="Settings"
-        title="Settings"
-        subtitle="Connection, devices, backups and the single operator account."
-      >
-        <span className="badge badge-mono">{timezone}</span>
-        <span className="badge">v1.0.0</span>
-      </PageHeader>
+      <PageHeader title="Settings" />
       <div className="page-body">
         <SettingsView
           health={health}

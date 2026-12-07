@@ -63,7 +63,7 @@ test("captures the responsive, dual-theme screenshot matrix", async ({ browser }
 
       await page.goto("/storage");
       await expect(
-        page.getByRole("heading", { name: /^(Capacity|Surface readiness)$/ }),
+        page.getByRole("heading", { name: "Storage", exact: true }),
       ).toBeVisible();
       await capture(page, `${round}-${viewport.name}-${theme}-storage.png`);
 

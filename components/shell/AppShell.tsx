@@ -15,23 +15,15 @@ const NAV: { href: string; label: string; icon: IconName }[] = [
 
 function connectionPresentation(health: AdapterHealth) {
   if (health.mode === "mock") {
-    return { dot: "dot-warning", title: "Test environment", sub: "Mock adapter · synthetic data" };
+    return { dot: "dot-warning", title: "Mock data" };
   }
   if (health.status === "connected") {
-    return {
-      dot: "dot-success",
-      title: "Connected",
-      sub: health.endpointLabel || "Unrift backend",
-    };
+    return { dot: "dot-success", title: "Connected" };
   }
   if (health.status === "degraded") {
-    return {
-      dot: "dot-warning",
-      title: "Degraded",
-      sub: health.endpointLabel || "Unrift backend",
-    };
+    return { dot: "dot-warning", title: "Degraded" };
   }
-  return { dot: "dot-muted", title: "Not connected", sub: "No Unrift backend" };
+  return { dot: "dot-muted", title: "Offline" };
 }
 
 export function AppShell({
@@ -155,11 +147,8 @@ export function AppShell({
             className="connection-chip"
             aria-label={`Connection status: ${connection.title}`}
           >
-            <span className={`dot ${connection.dot}`} style={{ marginTop: 5 }} />
-            <span className="conn-body">
-              <span className="conn-title">{connection.title}</span>
-              <span className="conn-sub">{connection.sub}</span>
-            </span>
+            <span className={`dot ${connection.dot}`} />
+            <span className="conn-title">{connection.title}</span>
           </Link>
 
           <div className="sidebar-actions">
@@ -177,8 +166,7 @@ export function AppShell({
             <div className="sidebar-user grow">
               <span className="avatar">{initial}</span>
               <span className="user-meta grow">
-                <span className="user-name">{account.name}</span>
-                <span className="user-role">Single operator</span>
+                <span className="user-name" title={account.email}>{account.name}</span>
               </span>
             </div>
             <button
@@ -200,7 +188,6 @@ export function AppShell({
           <LogoMark size={22} />
           <span className="topbar-title">Unrift</span>
           <span className="topbar-spacer" />
-          <span className={`dot ${connection.dot}`} aria-hidden="true" />
           <button
             type="button"
             className="icon-button"
@@ -222,8 +209,7 @@ export function AppShell({
         <main className="app-main">{children}</main>
 
         <footer className="page-footer">
-          <span>Unrift Cloud · v{version} · Europe/Stockholm</span>
-          <span>Private deployment · No third-party analytics</span>
+          <span>Unrift Cloud · v{version}</span>
         </footer>
       </div>
     </>
