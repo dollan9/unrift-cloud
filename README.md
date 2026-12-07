@@ -137,11 +137,12 @@ Verified on 2026-12-07:
   folder pagination, download, integrity, restore, theme persistence, policy
   versioning, device pairing and the 16-image screenshot matrix
   (desktop/mobile × light/dark × login/home/storage/settings).
-- **Lighthouse** (production build, mobile, throttled; desktop also ≥99):
-  performance 100, accessibility 100, best practices 100 on login/home/storage/
-  settings. CLS 0, LCP 0.6–0.8 s, TBT ≤90 ms. Remaining informational insights
-  are Next.js framework items (`legacy-javascript`, `render-blocking`,
-  `bf-cache`), not user-visible regressions.
+- **Lighthouse** (deployed production, mobile, throttled): performance 99–100,
+  accessibility 100, best practices 100 on login/home/storage/settings. CLS 0,
+  LCP 0.8–1.2 s. The single non-100 performance score is runtime variance, not a
+  layout or payload regression. Remaining informational insights are Next.js
+  framework items (`legacy-javascript`, `render-blocking`, `bf-cache`), not
+  user-visible regressions.
 - **Visual review**: seven screenshot rounds. Fixed content alignment (missing
   page padding), sidebar footer stacking, mobile table layouts for the explorer,
   backups and devices, pagination button clipping, theme toggle/indicator noise,
