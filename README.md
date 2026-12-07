@@ -50,6 +50,14 @@ information first, decoration last.
 The base layer lives in `app/globals.css`; the current craft pass is in
 `app/craft.css`, imported immediately after it.
 
+### Design QA
+
+The final pass was reviewed in Chromium at 1440×900 and 390×844 in both
+themes across login, Home, Storage and Settings, including the disconnected
+production state. The 16 production screenshots are captured from the
+production build with no adapter configured, so they show exactly what the
+deployed panel renders; mock-mode QA rounds are kept separately.
+
 ## Architecture
 
 ```
