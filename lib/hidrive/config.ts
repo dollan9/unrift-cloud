@@ -6,6 +6,18 @@ export const HIDRIVE_DEFAULT_REDIRECT_URI =
   "https://unrift-cloud.vercel.app/api/hidrive/oauth/callback";
 export const HIDRIVE_STATE_COOKIE = "unrift_hidrive_state";
 export const HIDRIVE_STATE_TTL_SECONDS = 600;
+export const HIDRIVE_TOKEN_COOKIE = "unrift_hidrive_token";
+export const HIDRIVE_TOKEN_COOKIE_TTL_SECONDS = 365 * 24 * 60 * 60;
+
+export function tokenCookieOptions(secure: boolean) {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure,
+    path: "/",
+    maxAge: HIDRIVE_TOKEN_COOKIE_TTL_SECONDS,
+  };
+}
 
 export interface HiDriveConfig {
   clientId: string;

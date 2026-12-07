@@ -5,7 +5,7 @@ import { getAdapter } from "@/lib/adapter";
 import type { AdapterHealth, BackupPolicy, Device } from "@/lib/adapter/types";
 import { appTimezone, getAuthConfig } from "@/lib/auth/config";
 import { getCurrentSession } from "@/lib/auth/current";
-import { HIDRIVE_STATE_COOKIE } from "@/lib/hidrive/config";
+import { HIDRIVE_STATE_COOKIE, HIDRIVE_TOKEN_COOKIE } from "@/lib/hidrive/config";
 import { getHiDriveStatus, parseHiDriveNotice } from "@/lib/hidrive/status";
 import { THEME_COOKIE, normalizeTheme } from "@/lib/theme";
 
@@ -26,6 +26,7 @@ export default async function SettingsPage({
   const theme = normalizeTheme(store.get(THEME_COOKIE)?.value);
   const hidrive = await getHiDriveStatus({
     pending: Boolean(store.get(HIDRIVE_STATE_COOKIE)?.value),
+    cookieValue: store.get(HIDRIVE_TOKEN_COOKIE)?.value,
   });
 
   const adapter = getAdapter();
@@ -36,12 +37,10 @@ export default async function SettingsPage({
   try {
     health = await adapter.health();
     if (health.status === "connected") {
-      const [nextPolicy, nextDevices] = await Promise.all([
-        adapter.getPolicy(),
-        adapter.listDevices(),
+      [policy, devices] = await Promise.all([
+        adapter.getPolicy().catch(() => null),
+        adapter.listDevices().catch(() => []),
       ]);
-      policy = nextPolicy;
-      devices = nextDevices;
     }
   } catch (error) {
     health = {

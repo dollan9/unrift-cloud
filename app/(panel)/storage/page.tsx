@@ -1,5 +1,6 @@
 import { StorageDisconnected } from "@/components/storage/StorageDisconnected";
 import { StorageView } from "@/components/storage/StorageView";
+import { LoadError } from "@/components/ui/LoadError";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getAdapter } from "@/lib/adapter";
 import type { AdapterHealth, BackupPolicy, StorageSummary } from "@/lib/adapter/types";
@@ -13,14 +14,21 @@ export default async function StoragePage() {
   let health: AdapterHealth;
   let summary: StorageSummary | null = null;
   let policy: BackupPolicy | null = null;
+  let loadError: string | null = null;
 
   try {
     health = await adapter.health();
     if (health.status === "connected") {
-      summary = await adapter.getStorageSummary();
+      try {
+        summary = await adapter.getStorageSummary();
+      } catch (error) {
+        loadError =
+          error instanceof Error ? error.message : "Storage capacity could not be loaded.";
+      }
       policy = await adapter.getPolicy().catch(() => null);
     }
   } catch (error) {
+    loadError = error instanceof Error ? error.message : "The Unrift handshake failed.";
     health = {
       status: "disconnected",
       mode: "unconfigured",
@@ -49,9 +57,20 @@ export default async function StoragePage() {
   if (!summary) {
     return (
       <>
-        <PageHeader title="Storage" />
+        <PageHeader title="Storage">
+          {health.mode === "mock" ? <span className="badge">Mock</span> : null}
+        </PageHeader>
         <div className="page-body">
-          <StorageDisconnected health={health} />
+          {health.status === "connected" ? (
+            <LoadError
+              title="Storage could not be loaded"
+              lead="The adapter is connected, but the storage summary failed."
+              message={loadError}
+              retryHref="/storage"
+            />
+          ) : (
+            <StorageDisconnected health={health} />
+          )}
         </div>
       </>
     );
@@ -59,7 +78,9 @@ export default async function StoragePage() {
 
   return (
     <>
-      <PageHeader title="Storage" />
+      <PageHeader title="Storage">
+        {health.mode === "mock" ? <span className="badge">Mock</span> : null}
+      </PageHeader>
       <div className="page-body">
         <StorageView
           summary={summary}

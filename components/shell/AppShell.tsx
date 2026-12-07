@@ -105,7 +105,12 @@ export function AppShell({
         />
       ) : null}
 
-      <aside className="sidebar" data-open={drawerOpen} aria-label="Primary navigation">
+      <aside
+        id="primary-navigation"
+        className="sidebar"
+        data-open={drawerOpen}
+        aria-label="Primary navigation"
+      >
         <div className="sidebar-brand">
           <LogoMark />
           <Wordmark />
@@ -201,6 +206,8 @@ export function AppShell({
             className="icon-button"
             onClick={() => setDrawerOpen(true)}
             aria-label="Open menu"
+            aria-expanded={drawerOpen}
+            aria-controls="primary-navigation"
           >
             <Icon name="menu" size={17} />
           </button>

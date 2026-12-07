@@ -1,6 +1,12 @@
+import { cookies } from "next/headers";
 import { getCurrentSession } from "@/lib/auth/current";
 import { originGuard, json } from "@/lib/api/respond";
-import { HIDRIVE_STATE_COOKIE } from "@/lib/hidrive/config";
+import { clearCachedHiDriveToken } from "@/lib/hidrive/auth";
+import {
+  HIDRIVE_STATE_COOKIE,
+  HIDRIVE_TOKEN_COOKIE,
+  tokenCookieOptions,
+} from "@/lib/hidrive/config";
 import { getHiDriveTokenStore } from "@/lib/hidrive/token-store";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +21,10 @@ export async function POST(request: Request) {
   if (guard) return guard;
 
   try {
-    const store = getHiDriveTokenStore();
+    const cookieStore = await cookies();
+    const store = getHiDriveTokenStore(process.env, {
+      cookieValue: cookieStore.get(HIDRIVE_TOKEN_COOKIE)?.value,
+    });
     const cleared = await store.clear();
     if (!cleared) {
       return json(
@@ -27,11 +36,16 @@ export async function POST(request: Request) {
       );
     }
     const response = json({ ok: true });
+    clearCachedHiDriveToken();
     response.cookies.set(HIDRIVE_STATE_COOKIE, "", {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
       path: "/",
+      maxAge: 0,
+    });
+    response.cookies.set(HIDRIVE_TOKEN_COOKIE, "", {
+      ...tokenCookieOptions(process.env.NODE_ENV === "production"),
       maxAge: 0,
     });
     return response;

@@ -3,12 +3,16 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  CookieTokenStore,
   EnvTokenStore,
   FileTokenStore,
+  decryptTokenCookie,
   defaultTokenFilePath,
+  encryptTokenCookie,
   getHiDriveTokenStore,
   type StoredHiDriveTokens,
 } from "@/lib/hidrive/token-store";
+import { getHiDriveStatus } from "@/lib/hidrive/status";
 
 const key = Buffer.alloc(32, 7).toString("base64");
 
@@ -117,7 +121,73 @@ describe("HiDrive token store", () => {
     ).toBe("env");
     expect(getHiDriveTokenStore({ HIDRIVE_TOKEN_STORE: "file" }).kind).toBe("file");
     expect(
+      getHiDriveTokenStore({
+        HIDRIVE_TOKEN_STORE: "file",
+        VERCEL: "1",
+      }).kind,
+    ).toBe("file");
+    expect(getHiDriveTokenStore({ VERCEL: "1" }).kind).toBe("cookie");
+    expect(
+      getHiDriveTokenStore({
+        VERCEL: "1",
+        HIDRIVE_REFRESH_TOKEN: "env-refresh",
+      }).kind,
+    ).toBe("env");
+    expect(
       defaultTokenFilePath({ HIDRIVE_TOKEN_FILE: "/tmp/custom-token.enc" }),
     ).toBe("/tmp/custom-token.enc");
+  });
+
+  it("round-trips tokens through an encrypted cookie", async () => {
+    const value = encryptTokenCookie(sampleTokens(), key);
+    expect(value).not.toContain("refresh-token-value");
+    expect(decryptTokenCookie(value, key)).toEqual(sampleTokens());
+
+    const store = new CookieTokenStore({ value, keyMaterial: key });
+    await expect(store.read()).resolves.toEqual(sampleTokens());
+    await expect(store.clear()).resolves.toBe(true);
+    await expect(store.write(sampleTokens())).rejects.toMatchObject({
+      code: "TOKEN_STORE_READ_ONLY",
+    });
+  });
+
+  it("reports cookie-backed connection status", async () => {
+    const env = {
+      HIDRIVE_CLIENT_ID: "client",
+      HIDRIVE_CLIENT_SECRET: "secret",
+      HIDRIVE_TOKEN_STORE: "cookie",
+      HIDRIVE_TOKEN_KEY: key,
+    };
+    const connected = await getHiDriveStatus({
+      env,
+      cookieValue: encryptTokenCookie(sampleTokens(), key),
+    });
+    expect(connected).toMatchObject({
+      state: "connected",
+      store: "cookie",
+      writable: true,
+      alias: "operator",
+    });
+
+    const empty = await getHiDriveStatus({ env });
+    expect(empty).toMatchObject({ state: "disconnected", store: "cookie", writable: true });
+  });
+
+  it("returns null for an absent cookie and rejects tampering", async () => {
+    const store = new CookieTokenStore({ value: null, keyMaterial: key });
+    await expect(store.read()).resolves.toBeNull();
+
+    const value = encryptTokenCookie(sampleTokens(), key);
+    const index = Math.floor(value.length / 2);
+    const replacement = value[index] === "A" ? "B" : "A";
+    const tampered = `${value.slice(0, index)}${replacement}${value.slice(index + 1)}`;
+    await expect(
+      new CookieTokenStore({ value: tampered, keyMaterial: key }).read(),
+    ).rejects.toMatchObject({ code: "TOKEN_STORE_INVALID" });
+    const other = new CookieTokenStore({
+      value,
+      keyMaterial: Buffer.alloc(32, 9).toString("base64"),
+    });
+    await expect(other.read()).rejects.toMatchObject({ code: "TOKEN_STORE_INVALID" });
   });
 });

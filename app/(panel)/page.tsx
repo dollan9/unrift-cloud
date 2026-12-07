@@ -1,6 +1,7 @@
 import { DateNav } from "@/components/home/DateNav";
 import { HomeDisconnected } from "@/components/home/HomeDisconnected";
 import { HomeView } from "@/components/home/HomeView";
+import { LoadError } from "@/components/ui/LoadError";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getAdapter } from "@/lib/adapter";
 import type { AdapterHealth, DayOverview } from "@/lib/adapter/types";
@@ -23,13 +24,20 @@ export default async function HomePage({
   const adapter = getAdapter();
   let health: AdapterHealth;
   let overview: DayOverview | null = null;
+  let loadError: string | null = null;
 
   try {
     health = await adapter.health();
     if (health.status === "connected") {
-      overview = await adapter.getOverview(date);
+      try {
+        overview = await adapter.getOverview(date);
+      } catch (error) {
+        loadError =
+          error instanceof Error ? error.message : "The overview could not be loaded.";
+      }
     }
   } catch (error) {
+    loadError = error instanceof Error ? error.message : "The Unrift handshake failed.";
     health = {
       status: "disconnected",
       mode: "unconfigured",
@@ -65,7 +73,16 @@ export default async function HomePage({
           subtitle={formatDayLabel(date, timezone)}
         />
         <div className="page-body">
-          <HomeDisconnected />
+          {health.status === "connected" ? (
+            <LoadError
+              title="Today could not be loaded"
+              lead="The adapter is connected, but this day's overview failed."
+              message={loadError}
+              retryHref={`/?date=${encodeURIComponent(date)}`}
+            />
+          ) : (
+            <HomeDisconnected />
+          )}
         </div>
       </>
     );

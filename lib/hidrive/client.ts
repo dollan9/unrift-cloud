@@ -166,8 +166,14 @@ function normalizeEntry(raw: RawEntry, parentPath: string): HiDriveEntry {
 }
 
 function normalizePath(path: string): string {
-  if (!path.startsWith("/")) return `/${path}`;
-  return path;
+  if (typeof path !== "string" || /[\u0000-\u001f\u007f]/.test(path)) {
+    throw new HiDriveApiError("The HiDrive path contains invalid characters.", "INVALID_PATH", 400);
+  }
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  if (normalized.split("/").some((segment) => segment === "..")) {
+    throw new HiDriveApiError("The HiDrive path may not contain '..'.", "INVALID_PATH", 400);
+  }
+  return normalized;
 }
 
 function splitPath(path: string): { dir: string; name: string } {

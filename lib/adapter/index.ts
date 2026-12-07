@@ -6,6 +6,11 @@ const globalAdapter = globalThis as typeof globalThis & {
   __unriftAdapter?: UnriftAdapter;
 };
 
+function timeoutMs(value: string | undefined): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 8000;
+}
+
 export function getAdapter(): UnriftAdapter {
   if (globalAdapter.__unriftAdapter) return globalAdapter.__unriftAdapter;
 
@@ -24,7 +29,7 @@ export function getAdapter(): UnriftAdapter {
         baseUrl,
         token,
         apiVersion: process.env.UNRIFT_API_VERSION?.trim() || "v1",
-        timeoutMs: Number(process.env.UNRIFT_TIMEOUT_MS || 8000),
+        timeoutMs: timeoutMs(process.env.UNRIFT_TIMEOUT_MS),
       });
     }
   } else {

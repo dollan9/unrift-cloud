@@ -27,7 +27,14 @@ export function isSameOrigin(request: Request): boolean {
 
 export function safeNextPath(value: string | null | undefined): string {
   if (!value || typeof value !== "string") return "/";
-  if (!value.startsWith("/") || value.startsWith("//")) return "/";
-  if (value.startsWith("/login")) return "/";
-  return value;
+  if (/[\\\u0000-\u001f\u007f]/.test(value) || /%5c/i.test(value)) return "/";
+  let url: URL;
+  try {
+    url = new URL(value, "https://unrift.invalid");
+  } catch {
+    return "/";
+  }
+  if (url.origin !== "https://unrift.invalid") return "/";
+  if (url.pathname.startsWith("/login")) return "/";
+  return `${url.pathname}${url.search}${url.hash}`;
 }

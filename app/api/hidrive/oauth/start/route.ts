@@ -1,8 +1,10 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/current";
 import { buildAuthorizeUrl } from "@/lib/hidrive/oauth";
 import {
   HIDRIVE_STATE_COOKIE,
+  HIDRIVE_TOKEN_COOKIE,
   getHiDriveConfig,
   getHiDriveStateSecret,
 } from "@/lib/hidrive/config";
@@ -26,7 +28,10 @@ export async function GET(request: Request) {
 
   const config = getHiDriveConfig();
   if (!config.configured) return back(request, "not_configured");
-  if (getHiDriveTokenStore().kind === "env") return back(request, "env_readonly");
+  const cookieValue = (await cookies()).get(HIDRIVE_TOKEN_COOKIE)?.value;
+  if (getHiDriveTokenStore(process.env, { cookieValue }).kind === "env") {
+    return back(request, "env_readonly");
+  }
 
   const secret = getHiDriveStateSecret();
   if (!secret) return back(request, "not_configured");

@@ -18,6 +18,18 @@ describe("HiDrive API client", () => {
     await mock.close();
   });
 
+  it("refuses traversal and control characters in paths", async () => {
+    await expect(client.download("/Documents/../secret")).rejects.toMatchObject({
+      code: "INVALID_PATH",
+    });
+    await expect(client.stat("/Documents/\u0000name")).rejects.toMatchObject({
+      code: "INVALID_PATH",
+    });
+    await expect(
+      client.remove("/Documents/../secret", { confirm: true, kind: "file" }),
+    ).rejects.toMatchObject({ code: "INVALID_PATH" });
+  });
+
   it("lists a directory with decoded names and metadata", async () => {
     const listing = await client.list("/");
     expect(listing.path).toBe("/");

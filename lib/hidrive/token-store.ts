@@ -9,7 +9,7 @@ export interface StoredHiDriveTokens extends HiDriveTokens {
 }
 
 export interface TokenStore {
-  readonly kind: "file" | "env";
+  readonly kind: "file" | "env" | "cookie";
   read(): Promise<StoredHiDriveTokens | null>;
   write(tokens: StoredHiDriveTokens): Promise<void>;
   clear(): Promise<boolean>;
@@ -97,6 +97,50 @@ function decrypt(envelope: Envelope, material: string | null): StoredHiDriveToke
 
 export function defaultTokenFilePath(env: Env = process.env): string {
   return env.HIDRIVE_TOKEN_FILE?.trim() || resolve(process.cwd(), ".unrift", "hidrive-token.enc");
+}
+
+export function tokenKeyMaterial(env: Env = process.env): string | null {
+  return env.HIDRIVE_TOKEN_KEY?.trim() || env.SESSION_SECRET?.trim() || null;
+}
+
+function isEnvelope(value: unknown): value is Envelope {
+  const envelope = value as Partial<Envelope> | null;
+  return (
+    envelope?.v === 1 &&
+    typeof envelope.iv === "string" &&
+    typeof envelope.tag === "string" &&
+    typeof envelope.data === "string"
+  );
+}
+
+/** Serialises a token payload for an HttpOnly cookie (base64url envelope). */
+export function encryptTokenCookie(
+  tokens: StoredHiDriveTokens,
+  material: string | null,
+): string {
+  return Buffer.from(JSON.stringify(encrypt(tokens, material)), "utf8").toString("base64url");
+}
+
+export function decryptTokenCookie(
+  value: string,
+  material: string | null,
+): StoredHiDriveTokens {
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+  } catch {
+    throw new HiDriveTokenStoreError(
+      "The HiDrive token cookie could not be decrypted.",
+      "TOKEN_STORE_INVALID",
+    );
+  }
+  if (!isEnvelope(envelope)) {
+    throw new HiDriveTokenStoreError(
+      "The HiDrive token cookie could not be decrypted.",
+      "TOKEN_STORE_INVALID",
+    );
+  }
+  return decrypt(envelope, material);
 }
 
 export class FileTokenStore implements TokenStore {
@@ -199,13 +243,50 @@ export class EnvTokenStore implements TokenStore {
   }
 }
 
-export function getHiDriveTokenStore(env: Env = process.env): TokenStore {
+export class CookieTokenStore implements TokenStore {
+  readonly kind = "cookie" as const;
+  private readonly value: string | null;
+  private readonly keyMaterial: string | null;
+
+  constructor(options: { value?: string | null; keyMaterial: string | null }) {
+    this.value = options.value?.trim() || null;
+    this.keyMaterial = options.keyMaterial;
+  }
+
+  async read(): Promise<StoredHiDriveTokens | null> {
+    if (!this.value) return null;
+    return decryptTokenCookie(this.value, this.keyMaterial);
+  }
+
+  async write(_tokens: StoredHiDriveTokens): Promise<void> {
+    throw new HiDriveTokenStoreError(
+      "Cookie tokens are written by the OAuth callback.",
+      "TOKEN_STORE_READ_ONLY",
+    );
+  }
+
+  async clear(): Promise<boolean> {
+    return true;
+  }
+}
+
+export function getHiDriveTokenStore(
+  env: Env = process.env,
+  options: { cookieValue?: string | null } = {},
+): TokenStore {
   const mode = env.HIDRIVE_TOKEN_STORE?.trim().toLowerCase();
   if (mode === "env") return new EnvTokenStore(env);
+  const keyMaterial = tokenKeyMaterial(env);
+  if (mode === "cookie") {
+    return new CookieTokenStore({ value: options.cookieValue, keyMaterial });
+  }
   if (mode === "file" || !env.HIDRIVE_REFRESH_TOKEN?.trim()) {
+    if (mode !== "file" && (env.VERCEL === "1" || env.VERCEL === "true")) {
+      return new CookieTokenStore({ value: options.cookieValue, keyMaterial });
+    }
     return new FileTokenStore({
       filePath: defaultTokenFilePath(env),
-      keyMaterial: env.HIDRIVE_TOKEN_KEY?.trim() || env.SESSION_SECRET?.trim() || null,
+      keyMaterial,
     });
   }
   return new EnvTokenStore(env);

@@ -43,7 +43,7 @@ export function parseHiDriveNotice(
 export interface HiDriveStatus {
   state: HiDriveConnectionState;
   configured: boolean;
-  store: "file" | "env";
+  store: "file" | "env" | "cookie";
   writable: boolean;
   alias: string | null;
   accountId: string | null;
@@ -56,10 +56,17 @@ export interface HiDriveStatus {
 type Env = Record<string, string | undefined>;
 
 export async function getHiDriveStatus(
-  options: { pending?: boolean; env?: Env; store?: TokenStore } = {},
+  options: {
+    pending?: boolean;
+    env?: Env;
+    store?: TokenStore;
+    cookieValue?: string | null;
+  } = {},
 ): Promise<HiDriveStatus> {
   const config = getHiDriveConfig(options.env);
-  const store = options.store ?? getHiDriveTokenStore(options.env);
+  const store =
+    options.store ??
+    getHiDriveTokenStore(options.env, { cookieValue: options.cookieValue });
   let alias: string | null = null;
   let accountId: string | null = null;
   let tokenExpiresAt: string | null = null;
@@ -87,7 +94,7 @@ export async function getHiDriveStatus(
     state: connected ? "connected" : options.pending ? "pending" : "disconnected",
     configured: config.configured,
     store: store.kind,
-    writable: store.kind === "file",
+    writable: store.kind !== "env",
     alias,
     accountId,
     tokenExpiresAt,

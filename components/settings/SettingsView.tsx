@@ -431,17 +431,20 @@ function PolicySection({
     setError(null);
     setConflict(false);
     try {
+      const changes: Record<string, unknown> = { version: policy.version };
+      if (frequency !== policy.frequency) changes.frequency = frequency;
+      if (Number(retentionDays) !== policy.retentionDays) {
+        changes.retentionDays = Number(retentionDays);
+      }
+      if (Number(keepLast) !== policy.keepLast) changes.keepLast = Number(keepLast);
+      if (Number(alert) !== policy.alertThresholdPct) {
+        changes.alertThresholdPct = Number(alert);
+      }
       const response = await fetch("/api/settings/policy", {
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          version: policy.version,
-          frequency,
-          retentionDays: Number(retentionDays),
-          keepLast: Number(keepLast),
-          alertThresholdPct: Number(alert),
-        }),
+        body: JSON.stringify(changes),
       });
       const body = (await response.json().catch(() => ({}))) as {
         policy?: BackupPolicy;

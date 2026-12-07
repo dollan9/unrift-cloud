@@ -62,8 +62,15 @@ export class HttpClient {
 
   constructor(options: HttpClientOptions) {
     const parsed = new URL(options.baseUrl);
-    if (!["https:", "http:"].includes(parsed.protocol)) {
-      throw new AdapterError("VALIDATION", "UNRIFT_BASE_URL must be http(s)");
+    const loopback = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(parsed.hostname);
+    if (
+      parsed.protocol !== "https:" &&
+      !(parsed.protocol === "http:" && loopback)
+    ) {
+      throw new AdapterError(
+        "VALIDATION",
+        "UNRIFT_BASE_URL must use https (http is allowed only for loopback development)",
+      );
     }
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.token = options.token;

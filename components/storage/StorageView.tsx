@@ -747,7 +747,10 @@ export function StorageView({
     return () => controller.abort();
   }, [backupCursor, backupReload, backupSort]);
 
-  const usedPct = Math.round((summary.usedBytes / summary.totalBytes) * 100);
+  const usedPct =
+    summary.totalBytes > 0
+      ? Math.min(100, Math.max(0, Math.round((summary.usedBytes / summary.totalBytes) * 100)))
+      : 0;
   const totalObjects = summary.categories.reduce((sum, category) => sum + category.fileCount, 0);
 
   const reloadBackups = useCallback(() => {

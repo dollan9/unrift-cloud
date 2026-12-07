@@ -137,9 +137,9 @@ Names only — values live in Vercel and in `/root/.unrift-cloud/production.env`
 | `HIDRIVE_CLIENT_ID` | Strato client id (server-side only) |
 | `HIDRIVE_CLIENT_SECRET` | Strato client secret (server-side only) |
 | `HIDRIVE_REDIRECT_URI` | Defaults to `https://unrift-cloud.vercel.app/api/hidrive/oauth/callback` |
-| `HIDRIVE_TOKEN_STORE` | `file` (local/server) or `env` (serverless); auto-detects env token |
+| `HIDRIVE_TOKEN_STORE` | `file` (local/server), `cookie` (encrypted HttpOnly cookie) or `env` (read-only); auto-selects cookie on Vercel |
 | `HIDRIVE_REFRESH_TOKEN` | Read-only serverless refresh token; never commit |
-| `HIDRIVE_TOKEN_KEY` | 32-byte base64 or 64-char hex key for the encrypted file |
+| `HIDRIVE_TOKEN_KEY` | 32-byte base64 or 64-char hex key for the encrypted file or cookie |
 | `HIDRIVE_TOKEN_FILE` | Optional absolute token path; defaults to `.unrift/hidrive-token.enc` |
 | `HIDRIVE_STATE_SECRET` | Optional OAuth state key; falls back to `SESSION_SECRET` |
 
@@ -197,29 +197,39 @@ stored and shown in Settings.
 
 ### Token storage
 
-Two `TokenStore` implementations:
+Three `TokenStore` implementations:
 
 | Mode | Use | Behaviour |
 | ---- | --- | --------- |
 | `file` | Local/server | AES-256-GCM encrypted file at `.unrift/hidrive-token.enc` (or `HIDRIVE_TOKEN_FILE`), written mode 0600. Key from `HIDRIVE_TOKEN_KEY`, falling back to `SESSION_SECRET`. |
-| `env` | Serverless/Vercel | Reads `HIDRIVE_REFRESH_TOKEN`; read-only. Settings shows env-token status and disables Disconnect. |
+| `cookie` | Vercel/serverless | AES-256-GCM encrypted, `HttpOnly`, `SameSite=Lax` cookie. Key from `HIDRIVE_TOKEN_KEY` or `SESSION_SECRET`. No disk or database. |
+| `env` | Read-only fallback | Reads `HIDRIVE_REFRESH_TOKEN`; writes and Disconnect are refused. |
+
+Selection: `HIDRIVE_REFRESH_TOKEN` selects `env`; an explicit
+`HIDRIVE_TOKEN_STORE` wins; otherwise Vercel (`VERCEL=1`) selects `cookie` and
+other hosts select `file`.
 
 Set production tokens without putting them in Git:
 
 1. Add `HIDRIVE_CLIENT_ID` and `HIDRIVE_CLIENT_SECRET` in Vercel → Project →
    Settings → Environment Variables, scope **Production**.
-2. Choose the store: `HIDRIVE_TOKEN_STORE=file` on a host with a persistent
-   disk, or `HIDRIVE_TOKEN_STORE=env` on Vercel.
-3. For `file`, add `HIDRIVE_TOKEN_KEY` (for example `openssl rand -base64 32`)
-   and complete **Connect HiDrive** once. The token file stays outside Git;
+2. Leave `HIDRIVE_TOKEN_STORE` unset on Vercel (or set `cookie`). On a host with
+   a persistent disk, `file` is also available.
+3. Complete **Connect HiDrive** once. The cookie store needs no token
+   provisioning: the refresh token is encrypted with `SESSION_SECRET` and lives
+   only in this browser's `HttpOnly` cookie. The file store writes outside Git;
    `.unrift/` is ignored.
-4. For `env`, add `HIDRIVE_REFRESH_TOKEN` as a **Sensitive** Production variable
-   with the refresh token returned by the HiDrive token endpoint during the
-   initial consent, then redeploy. The app never persists that token to disk and
-   **Connect HiDrive** stays disabled until it exists.
+4. `env` remains available for deployments that cannot set cookies: add
+   `HIDRIVE_REFRESH_TOKEN` as a **Sensitive** Production variable with a refresh
+   token obtained from an initial consent, then redeploy. Writes are refused and
+   **Connect HiDrive** stays disabled.
 5. Never paste tokens into the repository, build logs, screenshots or chat.
-   `Disconnect` clears only the local encrypted file; it never revokes or deletes
+   `Disconnect` clears the local file or cookie; it never revokes or deletes
    anything at HiDrive.
+
+The cookie is scoped to this site, encrypted and unreadable from JavaScript.
+Connect separately in each browser you use. Rotating `SESSION_SECRET` invalidates
+stored cookies and sessions together.
 
 ## Local development
 
@@ -230,9 +240,9 @@ npm run dev                          # http://localhost:3000
 ```
 
 `.env.local` must set `UNRIFT_ADAPTER=mock` to see the isolated synthetic
-workspace. Credentials are written to `/root/.unrift-cloud/credentials.txt`
-(mode 600) on this machine; the delivery copy is in
-`/data/shared/unrift-cloud-delivery/credentials.txt`.
+workspace. The generator prints the password, TOTP secret and `otpauth://` URI
+once; store them in a password manager. The operator delivery copy for this
+machine is in `/data/shared/unrift-cloud-delivery/credentials.txt` (mode 600).
 
 > Note: Next.js expands `$VAR` in `.env.local`. The scrypt hash contains `$`
 > separators, so they must be escaped (`\$`) in that file. Vercel environment
@@ -250,14 +260,17 @@ npx playwright test # needs a running server on E2E_BASE_URL / :3002
 
 Verified on 2026-12-07:
 
-- **Vitest**: 82/82 passed in ~1.3 s. Covers TOTP RFC vectors, scrypt/session
+- **Vitest**: 99/99 passed in ~1.6 s. Covers TOTP RFC vectors, scrypt/session
   signing and tampering, formatting/timezone helpers, rate limiting and replay,
   mock adapter pagination/checksum/integrity/restore/idempotency/pairing/policy
   and server-side sorting, HTTP client retries/backoff/`Retry-After`/timeouts,
   the HTTP adapter against a local mock backend (resumable downloads, SSE,
-  conflicts, sort query parameters), and HiDrive OAuth state/token exchange,
-  encrypted and env token stores, and the HiDrive driver against a local mock
-  API (listing, metadata, Range download, upload, confirmed deletes, 401 refresh).
+  conflicts, sort query parameters), HiDrive OAuth state/token exchange,
+  encrypted file and cookie stores, the env store, and the HiDrive driver against
+  a local mock API (listing, metadata, Range download, upload, confirmed deletes,
+  401 refresh). The download BFF route is covered for HEAD, bounded/open/suffix
+  ranges and 416 responses, plus redirect, limit and policy validation, HTTPS
+  enforcement for the live adapter, and HiDrive path traversal rejection.
 - **Playwright**: 8/8 passed against the production build, including auth
   redirects and 401s, wrong-password handling, sign-out, date navigation,
   folder pagination, download, integrity, restore, theme persistence, policy
@@ -321,6 +334,10 @@ policy change.
 - No live Unrift backend exists in this environment; the HTTP adapter is verified
   against an isolated mock that follows the documented contract, not against the
   real Unrift service.
+- The HiDrive OAuth connection, token stores and driver exist, but the storage
+  panels still use the Unrift adapter. Connecting HiDrive does not yet populate
+  the explorer, backups or restore views; that adapter wiring is the remaining
+  live-connection step.
 - Pairing/restore/policy updates are implemented against the contract; the real
   backend must implement them with the same semantics.
 - Rate limiting and TOTP replay protection are in-process best effort. On

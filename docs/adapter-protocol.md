@@ -451,7 +451,7 @@ Body: any subset of `frequency`, `retentionDays`, `keepLast`,
 
 - Version mismatch → `409 CONFLICT` with `details.currentVersion`; the panel
   asks the operator to reload rather than overwrite.
-- Validation: `retentionDays` 1–365, `keepLast` 1–100,
+- Validation: `retentionDays` 1–365, `keepLast` 1–365,
   `alertThresholdPct` 50–99, `frequency` in `hourly | daily | weekly`.
 - Success returns the full updated policy with `version` incremented by one.
 - The panel sends only changed fields plus the current version.

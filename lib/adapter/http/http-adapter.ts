@@ -126,9 +126,10 @@ export class HttpAdapter implements UnriftAdapter {
       { method: "HEAD" },
       { retries: 2 },
     );
-    const size = Number(head.headers.get("x-unrift-object-size"));
+    const sizeHeader = head.headers.get("x-unrift-object-size");
+    const size = sizeHeader === null ? Number.NaN : Number(sizeHeader);
     const checksum = head.headers.get("x-checksum-sha256") || "";
-    if (!Number.isFinite(size) || !checksum) {
+    if (!Number.isInteger(size) || size < 0 || !checksum) {
       throw new AdapterError(
         "PROTOCOL",
         "Download metadata is incomplete (size / checksum headers missing)",
@@ -136,14 +137,13 @@ export class HttpAdapter implements UnriftAdapter {
       );
     }
 
-    const name = decodeURIComponent(
-      params.get("path")!.split("/").pop() || "download",
-    );
+    const name = input.path.split("/").pop() || "download";
     const hash = createHash("sha256");
     const client = this.client;
     let offset = 0;
     let failedAttempts = 0;
     let cancelled = false;
+    let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     const maxRetries = 3;
 
     const stream = new ReadableStream<Uint8Array>({
@@ -178,11 +178,14 @@ export class HttpAdapter implements UnriftAdapter {
               throw new AdapterError("PROTOCOL", "Empty download body", { status: 502 });
             }
             const reader = response.body.getReader();
+            activeReader = reader;
             try {
               while (offset < size) {
+                if (cancelled) break;
                 const { done, value } = await reader.read();
                 if (done) break;
                 if (!value || value.byteLength === 0) continue;
+                if (cancelled) break;
                 const remaining = size - offset;
                 const chunk = value.byteLength > remaining ? value.slice(0, remaining) : value;
                 offset += chunk.byteLength;
@@ -194,12 +197,14 @@ export class HttpAdapter implements UnriftAdapter {
               if (failedAttempts > maxRetries) throw error;
               await sleep(300 * failedAttempts);
             } finally {
+              activeReader = null;
               try {
                 await reader.cancel();
               } catch {
                 // ignore
               }
             }
+            if (cancelled) return;
             if (offset < size) {
               failedAttempts += 1;
               if (failedAttempts > maxRetries) {
@@ -226,6 +231,9 @@ export class HttpAdapter implements UnriftAdapter {
       },
       cancel() {
         cancelled = true;
+        void activeReader?.cancel().catch(() => {
+          // reader already released
+        });
       },
     });
 
@@ -385,6 +393,7 @@ export class HttpAdapter implements UnriftAdapter {
         }
         attempt = 0;
         if (signal?.aborted) return;
+        await sleep(1000);
       } catch (error) {
         if (signal?.aborted) return;
         attempt += 1;

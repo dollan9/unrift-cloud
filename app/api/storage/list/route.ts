@@ -1,4 +1,5 @@
 import { getAdapter } from "@/lib/adapter";
+import { parseLimit } from "@/lib/api/params";
 import { errorResponse, json, searchParams } from "@/lib/api/respond";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,7 @@ export async function GET(request: Request) {
     const listing = await getAdapter().listDirectory({
       path: params.get("path") || "/",
       cursor: params.get("cursor"),
-      limit: Math.min(100, Math.max(1, Number(params.get("limit") || 25))),
+      limit: parseLimit(params.get("limit"), 25, 100),
       search: params.get("search") || undefined,
       sort: (["name", "size", "modified"] as const).includes(
         params.get("sort") as "name",

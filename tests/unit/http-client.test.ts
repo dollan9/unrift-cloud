@@ -23,6 +23,19 @@ function clientWith(fetchImpl: typeof fetch, sleeps: number[] = []) {
 }
 
 describe("HTTP client", () => {
+  it("requires https except for loopback development", () => {
+    const options = { token: "t", fetchImpl: (async () => jsonResponse({})) as typeof fetch };
+    expect(() => new HttpClient({ ...options, baseUrl: "http://unrift.example" })).toThrow(
+      /https/,
+    );
+    expect(
+      () => new HttpClient({ ...options, baseUrl: "http://127.0.0.1:4010" }),
+    ).not.toThrow();
+    expect(
+      () => new HttpClient({ ...options, baseUrl: "https://unrift.example" }),
+    ).not.toThrow();
+  });
+
   it("builds versioned URLs and sends auth + protocol headers", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const client = clientWith((async (url, init) => {

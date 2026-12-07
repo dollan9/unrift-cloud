@@ -29,6 +29,16 @@ export function getAuthConfig(): AuthConfig | null {
   };
 }
 
+let timezoneCache: string | null = null;
+
 export function appTimezone(): string {
-  return process.env.UNRIFT_TIMEZONE?.trim() || "Europe/Stockholm";
+  if (timezoneCache) return timezoneCache;
+  const configured = process.env.UNRIFT_TIMEZONE?.trim() || "Europe/Stockholm";
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: configured });
+    timezoneCache = configured;
+  } catch {
+    timezoneCache = "Europe/Stockholm";
+  }
+  return timezoneCache;
 }

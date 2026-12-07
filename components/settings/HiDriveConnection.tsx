@@ -81,12 +81,18 @@ function statusLabel(status: HiDriveStatus): string {
   return "Disconnected";
 }
 
+function storeLabel(store: HiDriveStatus["store"]): string {
+  if (store === "env") return "Environment variable";
+  if (store === "cookie") return "Encrypted cookie";
+  return "Encrypted file";
+}
+
 function statusMeta(status: HiDriveStatus): string {
   const base = statusLabel(status);
   if (status.message) return `${base} · ${status.message}`;
   if (status.state === "connected") {
     const account = status.alias ?? "Authorized";
-    return `${base} · ${account} · ${status.store === "env" ? "Env token" : "Encrypted file"}`;
+    return `${base} · ${account} · ${storeLabel(status.store)}`;
   }
   if (status.state === "pending") return `${base} · Authorization in progress`;
   if (!status.configured) return `${base} · Client credentials missing`;
@@ -137,7 +143,7 @@ export function HiDriveConnection({
     }
   }
 
-  const canConnect = status.configured && status.store === "file";
+  const canConnect = status.configured && status.store !== "env";
   const canDisconnect =
     status.writable && (status.state === "connected" || Boolean(status.message));
   const envTemplate = [
@@ -214,7 +220,7 @@ export function HiDriveConnection({
             <div className="kv-row">
               <span className="kv-key">Token store</span>
               <span className="kv-value">
-                {status.store === "env" ? "Environment variable" : "Encrypted file"}
+                {storeLabel(status.store)}
               </span>
             </div>
             <div className="kv-row">
@@ -258,6 +264,10 @@ export function HiDriveConnection({
           {status.store === "env" ? (
             <p className="meta" style={{ marginTop: 12 }}>
               Read-only token from the environment.
+            </p>
+          ) : status.store === "cookie" ? (
+            <p className="meta" style={{ marginTop: 12 }}>
+              Encrypted, HttpOnly cookie — no disk or database required. Disconnect clears it.
             </p>
           ) : null}
         </div>

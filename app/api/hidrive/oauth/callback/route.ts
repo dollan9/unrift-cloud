@@ -2,11 +2,21 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { constantTimeEqual } from "@/lib/auth/base64url";
 import { getCurrentSession } from "@/lib/auth/current";
-import { HIDRIVE_STATE_COOKIE, getHiDriveConfig, getHiDriveStateSecret } from "@/lib/hidrive/config";
+import {
+  HIDRIVE_STATE_COOKIE,
+  HIDRIVE_TOKEN_COOKIE,
+  getHiDriveConfig,
+  getHiDriveStateSecret,
+  tokenCookieOptions,
+} from "@/lib/hidrive/config";
 import { HiDriveOAuthError, HiDriveTokenStoreError } from "@/lib/hidrive/errors";
 import { exchangeAuthorizationCode } from "@/lib/hidrive/oauth";
 import { stateCookieOptions, verifyOAuthState } from "@/lib/hidrive/state";
-import { getHiDriveTokenStore } from "@/lib/hidrive/token-store";
+import {
+  encryptTokenCookie,
+  getHiDriveTokenStore,
+  tokenKeyMaterial,
+} from "@/lib/hidrive/token-store";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -69,12 +79,43 @@ export async function GET(request: Request) {
   const config = getHiDriveConfig();
   if (!config.configured) return finish(request, "not_configured");
 
-  const store = getHiDriveTokenStore();
+  const cookieStore = await cookies();
+  const store = getHiDriveTokenStore(process.env, {
+    cookieValue: cookieStore.get(HIDRIVE_TOKEN_COOKIE)?.value,
+  });
   if (store.kind === "env") return finish(request, "env_readonly");
 
   try {
     const tokens = await exchangeAuthorizationCode(config, code);
     const now = Date.now();
+    if (store.kind === "cookie") {
+      if (!tokens.refreshToken) {
+        throw new HiDriveTokenStoreError(
+          "HiDrive did not return a refresh token.",
+          "TOKEN_STORE_WRITE",
+        );
+      }
+      const value = encryptTokenCookie(
+        {
+          accessToken: "",
+          refreshToken: tokens.refreshToken,
+          accessTokenExpiresAt: 0,
+          scope: tokens.scope,
+          tokenType: tokens.tokenType,
+          accountId: tokens.accountId,
+          alias: tokens.alias,
+          updatedAt: now,
+        },
+        tokenKeyMaterial(),
+      );
+      const response = finish(request, "connected");
+      response.cookies.set(
+        HIDRIVE_TOKEN_COOKIE,
+        value,
+        tokenCookieOptions(SECURE),
+      );
+      return response;
+    }
     await store.write({ ...tokens, updatedAt: now });
     return finish(request, "connected");
   } catch (error) {
