@@ -92,6 +92,27 @@ describe("mock adapter · pagination and downloads", () => {
     expect(third.nextCursor).toBeNull();
   });
 
+  it("sorts directory entries by size and direction", async () => {
+    const { adapter } = setup();
+    const desc = await adapter.listDirectory({
+      path: "/Projects/Atlas Index/snapshots",
+      limit: 10,
+      sort: "size",
+      direction: "desc",
+    });
+    const sizes = desc.entries.map((entry) => entry.bytes ?? 0);
+    expect([...sizes].sort((a, b) => b - a)).toEqual(sizes);
+
+    const asc = await adapter.listDirectory({
+      path: "/Projects/Atlas Index/snapshots",
+      limit: 10,
+      sort: "size",
+      direction: "asc",
+    });
+    const ascSizes = asc.entries.map((entry) => entry.bytes ?? 0);
+    expect([...ascSizes].sort((a, b) => a - b)).toEqual(ascSizes);
+  });
+
   it("filters by search and rejects invalid cursors", async () => {
     const { adapter } = setup();
     const listing = await adapter.listDirectory({
@@ -129,6 +150,25 @@ describe("mock adapter · backups, integrity and restore", () => {
     const second = await adapter.listBackups({ cursor: first.nextCursor, limit: 10 });
     expect(second.items).toHaveLength(5);
     expect(second.nextCursor).toBeNull();
+  });
+
+  it("sorts backup history by size without losing pagination", async () => {
+    const { adapter } = setup();
+    const first = await adapter.listBackups({
+      limit: 4,
+      sort: "size",
+      direction: "desc",
+    });
+    const second = await adapter.listBackups({
+      cursor: first.nextCursor,
+      limit: 10,
+      sort: "size",
+      direction: "desc",
+    });
+    const items = [...first.items, ...second.items];
+    expect(items).toHaveLength(9);
+    const sizes = items.map((backup) => backup.bytes);
+    expect([...sizes].sort((a, b) => b - a)).toEqual(sizes);
   });
 
   it("runs an integrity check to completion and reports a finding", async () => {

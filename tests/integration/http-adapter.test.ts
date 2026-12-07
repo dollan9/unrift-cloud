@@ -71,6 +71,21 @@ describe("HTTP adapter against the mock Unrift backend", () => {
     expect(overlap).toBe(false);
   });
 
+  it("sends sort and direction as query parameters", async () => {
+    const listing = await adapter.listDirectory({
+      path: "/Projects/Atlas Index/snapshots",
+      sort: "size",
+      direction: "desc",
+      limit: 3,
+    });
+    const sizes = listing.entries.map((entry) => entry.bytes ?? 0);
+    expect([...sizes].sort((a, b) => b - a)).toEqual(sizes);
+
+    const backups = await adapter.listBackups({ sort: "size", direction: "desc", limit: 3 });
+    const backupSizes = backups.items.map((backup) => backup.bytes);
+    expect([...backupSizes].sort((a, b) => b - a)).toEqual(backupSizes);
+  });
+
   it("resumes a download after a connection drop and verifies the checksum", async () => {
     const listing = await adapter.listDirectory({
       path: "/Projects/Atlas Index/snapshots",

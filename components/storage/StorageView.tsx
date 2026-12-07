@@ -7,12 +7,15 @@ import { useToast } from "@/components/ui/Toast";
 import type {
   Backup,
   BackupPage,
+  BackupSort,
   DirectoryEntry,
   DirectoryListing,
+  DirectorySort,
   IntegrityReport,
   Job,
   RestorePreview,
   RestoreResult,
+  SortDirection,
   StorageCategory,
   StorageSummary,
 } from "@/lib/adapter/types";
@@ -64,14 +67,12 @@ function CategoryRow({
       </div>
       <div className="row-main">
         <div className="row-title">{category.name}</div>
-        <div className="mini-bar" aria-hidden="true">
-          <span style={{ width: `${pct}%` }} />
-        </div>
       </div>
       <div className="row-side">
         <span className="tabular text-strong">{formatBytes(category.bytes, 1)}</span>
         <span className="row-time">
-          {formatNumber(category.fileCount)} objects · {formatDateOnly(category.lastModifiedAt, timezone)}
+          {pct}% · {formatNumber(category.fileCount)} objects ·{" "}
+          {formatDateOnly(category.lastModifiedAt, timezone)}
         </span>
       </div>
     </div>
@@ -88,11 +89,17 @@ function Explorer({ timezone }: { timezone: string }) {
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [page, setPage] = useState(0);
   const [reload, setReload] = useState(0);
+  const [sort, setSort] = useState<{ key: DirectorySort; direction: SortDirection }>({
+    key: "name",
+    direction: "asc",
+  });
 
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ path, limit: String(PAGE_SIZE) });
     if (search) params.set("search", search);
+    params.set("sort", sort.key);
+    params.set("direction", sort.direction);
     const cursor = cursors[page];
     if (cursor) params.set("cursor", cursor);
     setLoading(true);
@@ -114,7 +121,7 @@ function Explorer({ timezone }: { timezone: string }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [path, search, page, cursors, reload]);
+  }, [path, search, page, cursors, reload, sort]);
 
   const openPath = useCallback((next: string) => {
     setPath(next || "/");
@@ -133,6 +140,28 @@ function Explorer({ timezone }: { timezone: string }) {
     [],
   );
 
+  const toggleSort = useCallback((key: DirectorySort) => {
+    setSort((current) =>
+      current.key === key
+        ? { key, direction: current.direction === "asc" ? "desc" : "asc" }
+        : { key, direction: key === "name" ? "asc" : "desc" },
+    );
+    setCursors([null]);
+    setPage(0);
+  }, []);
+
+  const sortProps = (key: DirectorySort) => ({
+    "aria-sort":
+      sort.key === key
+        ? sort.direction === "asc"
+          ? ("ascending" as const)
+          : ("descending" as const)
+        : ("none" as const),
+  });
+
+  const sortIcon = (key: DirectorySort) =>
+    sort.key === key ? (sort.direction === "asc" ? "arrow-up" : "arrow-down") : "sort";
+
   const entries: DirectoryEntry[] = listing?.entries ?? [];
   const start = listing && listing.total > 0 ? page * PAGE_SIZE + 1 : 0;
   const end = listing ? page * PAGE_SIZE + entries.length : 0;
@@ -145,18 +174,6 @@ function Explorer({ timezone }: { timezone: string }) {
           <p className="card-sub">
             Read-only hierarchy. Downloads are streamed and checksum-verified by the adapter.
           </p>
-        </div>
-        <div className="card-actions">
-          <span className="badge badge-mono">Read-only</span>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setReload((value) => value + 1)}
-            aria-label="Refresh folder"
-            title="Refresh folder"
-          >
-            <Icon name="refresh" size={14} />
-          </button>
         </div>
       </header>
 
@@ -191,6 +208,15 @@ function Explorer({ timezone }: { timezone: string }) {
             aria-label="Search this folder"
           />
         </form>
+        <button
+          type="button"
+          className="icon-button"
+          onClick={() => setReload((value) => value + 1)}
+          aria-label="Refresh folder"
+          title="Refresh folder"
+        >
+          <Icon name="refresh" size={14} />
+        </button>
       </div>
 
       {error ? (
@@ -217,9 +243,24 @@ function Explorer({ timezone }: { timezone: string }) {
           <table className="table explorer-table">
             <thead>
               <tr>
-                <th>Name</th>
-                <th className="cell-right">Size</th>
-                <th>Modified</th>
+                <th {...sortProps("name")}>
+                  <button type="button" className="sort" onClick={() => toggleSort("name")}>
+                    Name
+                    <Icon name={sortIcon("name")} size={11} className="sort-indicator" />
+                  </button>
+                </th>
+                <th className="cell-right" {...sortProps("size")}>
+                  <button type="button" className="sort" onClick={() => toggleSort("size")}>
+                    Size
+                    <Icon name={sortIcon("size")} size={11} className="sort-indicator" />
+                  </button>
+                </th>
+                <th {...sortProps("modified")}>
+                  <button type="button" className="sort" onClick={() => toggleSort("modified")}>
+                    Modified
+                    <Icon name={sortIcon("modified")} size={11} className="sort-indicator" />
+                  </button>
+                </th>
                 <th>Status</th>
                 <th aria-label="Download" />
               </tr>
@@ -760,6 +801,10 @@ export function StorageView({
   const [backupsLoading, setBackupsLoading] = useState(true);
   const [backupsError, setBackupsError] = useState<string | null>(null);
   const [backupReload, setBackupReload] = useState(0);
+  const [backupSort, setBackupSort] = useState<{ key: BackupSort; direction: SortDirection }>({
+    key: "created",
+    direction: "desc",
+  });
   const [selected, setSelected] = useState<Backup | null>(null);
 
   const stream = useUnriftEvents((event) => {
@@ -777,6 +822,8 @@ export function StorageView({
     setBackupsError(null);
     const params = new URLSearchParams({ limit: "10" });
     if (backupCursor) params.set("cursor", backupCursor);
+    params.set("sort", backupSort.key);
+    params.set("direction", backupSort.direction);
     apiGet<{ backups: BackupPage }>(
       `/api/storage/backups?${params.toString()}`,
       controller.signal,
@@ -797,9 +844,10 @@ export function StorageView({
         if (!controller.signal.aborted) setBackupsLoading(false);
       });
     return () => controller.abort();
-  }, [backupCursor, backupReload]);
+  }, [backupCursor, backupReload, backupSort]);
 
   const usedPct = Math.round((summary.usedBytes / summary.totalBytes) * 100);
+  const totalObjects = summary.categories.reduce((sum, category) => sum + category.fileCount, 0);
 
   const reloadBackups = useCallback(() => {
     setBackups([]);
@@ -807,6 +855,33 @@ export function StorageView({
     setBackupNextCursor(null);
     setBackupReload((value) => value + 1);
   }, []);
+
+  const toggleBackupSort = useCallback((key: BackupSort) => {
+    setBackupSort((current) =>
+      current.key === key
+        ? { key, direction: current.direction === "asc" ? "desc" : "asc" }
+        : { key, direction: key === "created" ? "desc" : "asc" },
+    );
+    setBackups([]);
+    setBackupCursor(null);
+    setBackupNextCursor(null);
+  }, []);
+
+  const backupSortProps = (key: BackupSort) => ({
+    "aria-sort":
+      backupSort.key === key
+        ? backupSort.direction === "asc"
+          ? ("ascending" as const)
+          : ("descending" as const)
+        : ("none" as const),
+  });
+
+  const backupSortIcon = (key: BackupSort) =>
+    backupSort.key === key
+      ? backupSort.direction === "asc"
+        ? "arrow-up"
+        : "arrow-down"
+      : "sort";
 
   return (
     <>
@@ -820,30 +895,27 @@ export function StorageView({
               </p>
             </div>
             <div className="card-actions">
-              <span className="badge badge-mono">Read-only</span>
               <span className="status-line">
                 <span
                   className={`dot ${
                     stream === "live" ? "dot-success" : stream === "offline" ? "dot-muted" : "dot-warning"
                   }`}
                 />
-                <span className="meta status-text">
-                  {stream === "live" ? "Live" : stream === "offline" ? "Event stream offline" : "Connecting"}
+                <span className="meta status-text keep-status">
+                  {stream === "live" ? "Live" : stream === "offline" ? "Offline" : "Connecting"}
                 </span>
               </span>
             </div>
           </header>
           <div className="card-body">
             <div className="split-grid">
-              <div>
+              <div className="capacity-summary">
                 <div className="metric-label">Used</div>
-                <div className="metric-value" style={{ fontSize: 30, marginTop: 4 }}>
-                  {formatBytes(summary.usedBytes, 1)}
-                </div>
+                <div className="capacity-value tabular">{formatBytes(summary.usedBytes, 1)}</div>
                 <div className="metric-meta">
                   of {formatBytes(summary.totalBytes, 1)} · {formatBytes(summary.freeBytes, 1)} free
                 </div>
-                <div className="meter" style={{ marginTop: 14 }}>
+                <div className="meter capacity-meter">
                   <div
                     className={`meter-fill ${
                       alertThresholdPct !== null && usedPct > alertThresholdPct ? "warning" : ""
@@ -857,9 +929,30 @@ export function StorageView({
                     <span>Alert threshold {alertThresholdPct}%</span>
                   ) : null}
                 </div>
+
+                <div className="capacity-facts">
+                  <div>
+                    <span>Objects</span>
+                    <strong className="tabular">{formatNumber(totalObjects)}</strong>
+                  </div>
+                  <div>
+                    <span>Categories</span>
+                    <strong className="tabular">{summary.categories.length}</strong>
+                  </div>
+                  <div>
+                    <span>Free</span>
+                    <strong className="tabular">{formatBytes(summary.freeBytes, 1)}</strong>
+                  </div>
+                  <div>
+                    <span>Alert at</span>
+                    <strong className="tabular">
+                      {alertThresholdPct !== null ? `${alertThresholdPct}%` : "—"}
+                    </strong>
+                  </div>
+                </div>
               </div>
               <div>
-                <div className="section-label">Categories</div>
+                <div className="section-label">By category</div>
                 <div className="row-list">
                   {summary.categories.map((category) => (
                     <CategoryRow
@@ -950,12 +1043,37 @@ export function StorageView({
               <table className="table backups-table">
                 <thead>
                   <tr>
-                    <th>Created</th>
+                    <th {...backupSortProps("created")}>
+                      <button type="button" className="sort" onClick={() => toggleBackupSort("created")}>
+                        Created
+                        <Icon name={backupSortIcon("created")} size={11} className="sort-indicator" />
+                      </button>
+                    </th>
                     <th>Type</th>
-                    <th className="cell-right">Size</th>
-                    <th className="cell-right">Files</th>
-                    <th>Status</th>
-                    <th>Integrity</th>
+                    <th className="cell-right" {...backupSortProps("size")}>
+                      <button type="button" className="sort" onClick={() => toggleBackupSort("size")}>
+                        Size
+                        <Icon name={backupSortIcon("size")} size={11} className="sort-indicator" />
+                      </button>
+                    </th>
+                    <th className="cell-right" {...backupSortProps("files")}>
+                      <button type="button" className="sort" onClick={() => toggleBackupSort("files")}>
+                        Files
+                        <Icon name={backupSortIcon("files")} size={11} className="sort-indicator" />
+                      </button>
+                    </th>
+                    <th {...backupSortProps("status")}>
+                      <button type="button" className="sort" onClick={() => toggleBackupSort("status")}>
+                        Status
+                        <Icon name={backupSortIcon("status")} size={11} className="sort-indicator" />
+                      </button>
+                    </th>
+                    <th {...backupSortProps("integrity")}>
+                      <button type="button" className="sort" onClick={() => toggleBackupSort("integrity")}>
+                        Integrity
+                        <Icon name={backupSortIcon("integrity")} size={11} className="sort-indicator" />
+                      </button>
+                    </th>
                     <th aria-label="Actions" />
                   </tr>
                 </thead>
@@ -986,7 +1104,7 @@ export function StorageView({
                                   : "dot-danger"
                             }`}
                           />
-                          {backup.status}
+                          {backup.status.charAt(0).toUpperCase() + backup.status.slice(1)}
                         </span>
                       </td>
                       <td data-label="Integrity">
@@ -999,7 +1117,7 @@ export function StorageView({
                                 : "badge"
                           }`}
                         >
-                          {backup.integrity}
+                          {backup.integrity.charAt(0).toUpperCase() + backup.integrity.slice(1)}
                         </span>
                       </td>
                       <td className="cell-actions">

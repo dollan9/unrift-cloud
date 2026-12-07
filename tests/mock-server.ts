@@ -96,6 +96,8 @@ export async function createMockServer(options: MockServerOptions = {}): Promise
           cursor: url.searchParams.get("cursor"),
           limit: Number(url.searchParams.get("limit") || 25),
           search: url.searchParams.get("search") || undefined,
+          sort: (url.searchParams.get("sort") as "name" | "size" | "modified" | null) || undefined,
+          direction: (url.searchParams.get("direction") as "asc" | "desc" | null) || undefined,
         });
         return sendJson(res, 200, listing);
       }
@@ -142,6 +144,8 @@ export async function createMockServer(options: MockServerOptions = {}): Promise
           store.getBackups({
             cursor: url.searchParams.get("cursor"),
             limit: Number(url.searchParams.get("limit") || 10),
+            sort: (url.searchParams.get("sort") as "created" | "size" | "files" | "status" | "integrity" | null) || undefined,
+            direction: (url.searchParams.get("direction") as "asc" | "desc" | null) || undefined,
           }),
         );
       }

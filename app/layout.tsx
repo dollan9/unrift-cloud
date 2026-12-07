@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { ToastProvider } from "@/components/ui/Toast";
 import { normalizeTheme, THEME_COOKIE } from "@/lib/theme";
 import "./globals.css";
+import "./craft.css";
 
 const inter = Inter({
   subsets: ["latin"],

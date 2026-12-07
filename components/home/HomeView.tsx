@@ -247,13 +247,15 @@ export function HomeView({
                       </div>
                     </div>
                     <div className="row-side">
-                      <span className="badge">
-                        {project.status.charAt(0).toUpperCase() + project.status.slice(1)}
+                      <span className="status-line">
+                        <span className="badge">
+                          {project.status.charAt(0).toUpperCase() + project.status.slice(1)}
+                        </span>
+                        <span
+                          className={`dot ${project.verified ? "dot-success" : "dot-muted"}`}
+                          title={project.verified ? "Verified" : "Unverified"}
+                        />
                       </span>
-                      <span
-                        className={`dot ${project.verified ? "dot-success" : "dot-muted"}`}
-                        title={project.verified ? "Verified" : "Unverified"}
-                      />
                     </div>
                   </div>
                 ))}

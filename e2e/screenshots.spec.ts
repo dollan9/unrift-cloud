@@ -10,7 +10,7 @@ const themes = ["light", "dark"] as const;
 async function prepare(page: import("@playwright/test").Page) {
   await page.addStyleTag({ content: "*, *::before, *::after { animation: none !important; transition: none !important; }" });
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(350);
+  await page.waitForTimeout(900);
 }
 
 async function capture(
@@ -62,7 +62,9 @@ test("captures the responsive, dual-theme screenshot matrix", async ({ browser }
       await capture(page, `${round}-${viewport.name}-${theme}-home.png`);
 
       await page.goto("/storage");
-      await expect(page.getByRole("heading", { name: "Capacity" })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: /^(Capacity|Surface readiness)$/ }),
+      ).toBeVisible();
       await capture(page, `${round}-${viewport.name}-${theme}-storage.png`);
 
       await page.goto("/settings");

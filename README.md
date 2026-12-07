@@ -24,6 +24,32 @@ is used for local development and the automated test suite.
 
 There are exactly three panel pages. `/robots.txt` is also served.
 
+## Design system
+
+The interface is built to read as an operator tool, not a marketing page:
+information first, decoration last.
+
+- **Type**: Inter for the interface, JetBrains Mono for identifiers and codes.
+  Body text is 13 px, table and row text 12 px, micro-labels 9–10.5 px in
+  uppercase with positive tracking, and all counts, sizes and percentages use
+  tabular numerals. There are no display or hero headings inside the panel.
+- **Surfaces**: a neutral gray ramp with 1 px hairline borders, 6 px radius and
+  no card shadows. Light and dark use separate, hand-tuned tokens.
+- **Density**: 4/8 px vertical rhythm, compact lists, rows and tables, and a
+  12 px gap between sections. Sections are separated by hairlines rather than
+  large rounded containers.
+- **Icons**: a single Lucide set at 16 px with a 1.5 stroke, wrapped in one
+  `Icon` component. No emoji or mixed icon libraries.
+- **Motion**: 120–160 ms ease-out on hover, focus and expand transitions only;
+  no decorative loops. The usage meter updates without animation.
+- **States**: visible focus rings, row hover, server-side sortable columns
+  (`aria-sort`), copy buttons for endpoints, environment templates and session
+  IDs, and deliberate disconnected states with a checklist, protocol status and
+  next steps instead of empty panels.
+
+The base layer lives in `app/globals.css`; the current craft pass is in
+`app/craft.css`, imported immediately after it.
+
 ## Architecture
 
 ```
@@ -120,39 +146,42 @@ workspace. Credentials are written to `/root/.unrift-cloud/credentials.txt`
 Run:
 
 ```bash
-npm test            # Vitest: 53 tests, 7 files
+npm test            # Vitest: 56 tests, 7 files
 npm run typecheck
 npx playwright test # needs a running server on E2E_BASE_URL / :3002
 ```
 
 Verified on 2026-12-07:
 
-- **Vitest**: 53/53 passed in ~1.0 s. Covers TOTP RFC vectors, scrypt/session
+- **Vitest**: 56/56 passed in ~1.0 s. Covers TOTP RFC vectors, scrypt/session
   signing and tampering, formatting/timezone helpers, rate limiting and replay,
-  mock adapter pagination/checksum/integrity/restore/idempotency/pairing/policy,
-  HTTP client retries/backoff/`Retry-After`/timeouts, and the HTTP adapter against
-  a local mock backend (resumable downloads, SSE, conflicts).
-- **Playwright**: 7/7 passed against the production build, including auth
+  mock adapter pagination/checksum/integrity/restore/idempotency/pairing/policy
+  and server-side sorting, HTTP client retries/backoff/`Retry-After`/timeouts,
+  and the HTTP adapter against a local mock backend (resumable downloads, SSE,
+  conflicts, sort query parameters).
+- **Playwright**: 8/8 passed against the production build, including auth
   redirects and 401s, wrong-password handling, sign-out, date navigation,
   folder pagination, download, integrity, restore, theme persistence, policy
-  versioning, device pairing and the 16-image screenshot matrix
+  versioning, device pairing, backup sorting and the 16-image screenshot matrix
   (desktop/mobile × light/dark × login/home/storage/settings).
 - **Lighthouse** (deployed production, mobile, throttled): performance 99–100,
   accessibility 100, best practices 100 on login/home/storage/settings. CLS 0,
   LCP 0.8–1.2 s. The single non-100 performance score is runtime variance, not a
-  layout or payload regression. Remaining informational insights are Next.js
-  framework items (`legacy-javascript`, `render-blocking`, `bf-cache`), not
-  user-visible regressions.
-- **Visual review**: seven screenshot rounds. Fixed content alignment (missing
-  page padding), sidebar footer stacking, mobile table layouts for the explorer,
-  backups and devices, pagination button clipping, theme toggle/indicator noise,
-  low-contrast secondary text (WCAG AA), CLS caused by the live-status label
-  reflowing the storage header, and duplicated list numbering on the
-  disconnected page.
+  layout or payload regression.
+- **Visual review**: repeated 16-image desktop/mobile, light/dark rounds in a
+  real Chromium browser, each critiqued for hierarchy, alignment, typography,
+  spacing and proportion before the next fix. This pass replaced the rounded
+  card/shadow treatment with hairlines and a neutral surface ramp, rebuilt the
+  type scale around tabular numerals, removed decorative motion, compacted the
+  mobile tables and device list, moved the live-status label out of the mobile
+  clipping rule, added server-side sortable columns, and rebuilt the disconnected
+  Home/Storage/Settings states around activation checklists and protocol status.
 
-Screenshots (final): `test-results/screenshots/round7/` (mock workspace) and
-`test-results/screenshots-production/production/` (deployed disconnected state).
-They are delivered separately with file IDs.
+Screenshots (final): the 16-image production matrix is in
+`/data/shared/unrift-cloud-delivery/screenshots/production/` (deployed
+disconnected state) and the mock QA rounds are in
+`/data/shared/unrift-cloud-delivery/qa/`. They are delivered separately with
+file IDs.
 
 ## Live connection
 

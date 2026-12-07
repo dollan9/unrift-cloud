@@ -107,11 +107,15 @@ export class HttpAdapter implements UnriftAdapter {
     cursor?: string | null;
     limit?: number;
     search?: string;
+    sort?: "name" | "size" | "modified";
+    direction?: "asc" | "desc";
   }): Promise<DirectoryListing> {
     const params = new URLSearchParams({ path: input.path });
     if (input.cursor) params.set("cursor", input.cursor);
     if (input.limit) params.set("limit", String(input.limit));
     if (input.search) params.set("search", input.search);
+    if (input.sort) params.set("sort", input.sort);
+    if (input.direction) params.set("direction", input.direction);
     return this.client.json(`/storage/list?${params.toString()}`);
   }
 
@@ -228,10 +232,17 @@ export class HttpAdapter implements UnriftAdapter {
     return { name, bytes: size, checksum, stream };
   }
 
-  listBackups(input?: { cursor?: string | null; limit?: number }): Promise<BackupPage> {
+  listBackups(input?: {
+    cursor?: string | null;
+    limit?: number;
+    sort?: "created" | "size" | "files" | "status" | "integrity";
+    direction?: "asc" | "desc";
+  }): Promise<BackupPage> {
     const params = new URLSearchParams();
     if (input?.cursor) params.set("cursor", input.cursor);
     if (input?.limit) params.set("limit", String(input.limit));
+    if (input?.sort) params.set("sort", input.sort);
+    if (input?.direction) params.set("direction", input.direction);
     const suffix = params.toString();
     return this.client.json(`/backups${suffix ? `?${suffix}` : ""}`);
   }

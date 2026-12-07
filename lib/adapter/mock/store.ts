@@ -546,7 +546,14 @@ export class MockStore {
     return entries;
   }
 
-  listDirectory(input: { path: string; cursor?: string | null; limit?: number; search?: string }): DirectoryListing {
+  listDirectory(input: {
+    path: string;
+    cursor?: string | null;
+    limit?: number;
+    search?: string;
+    sort?: "name" | "size" | "modified";
+    direction?: "asc" | "desc";
+  }): DirectoryListing {
     const path = this.normalisePath(input.path || "/");
     if (path !== "/" && !this.dirs.has(path)) {
       throw new AdapterError("NOT_FOUND", "Folder not found", { status: 404 });
@@ -557,8 +564,16 @@ export class MockStore {
       const needle = input.search.trim().toLowerCase();
       entries = entries.filter((entry) => entry.name.toLowerCase().includes(needle));
     }
+    const sort = input.sort ?? "name";
+    const direction = input.direction ?? (sort === "name" ? "asc" : "desc");
+    const factor = direction === "asc" ? 1 : -1;
     entries.sort((a, b) => {
       if (a.type !== b.type) return a.type === "directory" ? -1 : 1;
+      let compared = 0;
+      if (sort === "size") compared = (a.bytes ?? 0) - (b.bytes ?? 0);
+      else if (sort === "modified") compared = a.modifiedAt.localeCompare(b.modifiedAt);
+      else compared = a.name.localeCompare(b.name, "en");
+      if (compared !== 0) return compared * factor;
       return a.name.localeCompare(b.name, "en");
     });
     let offset = 0;
@@ -600,8 +615,25 @@ export class MockStore {
     };
   }
 
-  getBackups(input: { cursor?: string | null; limit?: number } = {}): BackupPage {
+  getBackups(input: {
+    cursor?: string | null;
+    limit?: number;
+    sort?: "created" | "size" | "files" | "status" | "integrity";
+    direction?: "asc" | "desc";
+  } = {}): BackupPage {
     const limit = Math.min(100, Math.max(1, input.limit ?? 10));
+    const sort = input.sort ?? "created";
+    const factor = (input.direction ?? (sort === "created" ? "desc" : "asc")) === "asc" ? 1 : -1;
+    const ordered = [...this.backups].sort((a, b) => {
+      let compared = 0;
+      if (sort === "size") compared = a.bytes - b.bytes;
+      else if (sort === "files") compared = a.fileCount - b.fileCount;
+      else if (sort === "status") compared = a.status.localeCompare(b.status);
+      else if (sort === "integrity") compared = a.integrity.localeCompare(b.integrity);
+      else compared = a.createdAt.localeCompare(b.createdAt);
+      if (compared !== 0) return compared * factor;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
     let offset = 0;
     if (input.cursor) {
       const decoded = Buffer.from(input.cursor, "base64url").toString("utf8");
@@ -609,12 +641,12 @@ export class MockStore {
       if (!match) throw new AdapterError("VALIDATION", "Invalid cursor", { status: 400 });
       offset = Number(match[1]);
     }
-    const items = this.backups.slice(offset, offset + limit);
+    const items = ordered.slice(offset, offset + limit);
     const next = offset + items.length;
     return {
       items,
-      total: this.backups.length,
-      nextCursor: next < this.backups.length ? Buffer.from(`offset:${next}`).toString("base64url") : null,
+      total: ordered.length,
+      nextCursor: next < ordered.length ? Buffer.from(`offset:${next}`).toString("base64url") : null,
     };
   }
 

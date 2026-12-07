@@ -232,11 +232,14 @@ Rules:
 `freeBytes` should equal `totalBytes - usedBytes`; the panel recomputes the
 ratio for display.
 
-### `GET /storage/list?path=<path>&cursor=<opaque>&limit=<n>&search=<text>`
+### `GET /storage/list?path=<path>&cursor=<opaque>&limit=<n>&search=<text>&sort=<field>&direction=<asc|desc>`
 
 Cursor-paginated directory listing. Default limit 25 in the UI, maximum 100.
 `path` is the directory to list, `/` for root. `search` is an optional filter
-over names within the current path.
+over names within the current path. `sort` accepts `name`, `size` or
+`modified`; `direction` accepts `asc` or `desc`. Ordering is applied by the
+backend before pagination, so cursor pages stay stable. Directories sort
+before files when ordering by name.
 
 ```json
 {
@@ -311,9 +314,11 @@ The panel proxies the stream; it does not write objects to disk.
 
 ## 6. Backups, integrity, restore
 
-### `GET /backups?cursor=<opaque>&limit=<n>`
+### `GET /backups?cursor=<opaque>&limit=<n>&sort=<field>&direction=<asc|desc>`
 
-Default page size 10, maximum 100.
+Default page size 10, maximum 100. `sort` accepts `created`, `size`, `files`,
+`status` or `integrity`; `direction` accepts `asc` or `desc`. Ordering is
+server-side and applies across the whole history, not only the current page.
 
 ```json
 {

@@ -102,3 +102,18 @@ test.describe("settings", () => {
     await expect(page.getByText("Unrift Desktop").first()).toBeVisible();
   });
 });
+
+test.describe("storage sorting", () => {
+  test("reorders backup history from a column header", async ({ page }) => {
+    await page.goto("/storage");
+    const header = page.locator(".backups-table thead th").first();
+    await expect(header).toHaveAttribute("aria-sort", "descending");
+    const firstId = page.locator(".backups-table tbody tr").first().locator(".cell-mono");
+    await expect(firstId).toBeVisible();
+    const newest = await firstId.innerText();
+
+    await header.getByRole("button", { name: "Created" }).click();
+    await expect(header).toHaveAttribute("aria-sort", "ascending");
+    await expect(page.locator(".backups-table tbody tr").first().locator(".cell-mono")).not.toHaveText(newest);
+  });
+});

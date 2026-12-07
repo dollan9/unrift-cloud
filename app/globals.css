@@ -50,7 +50,7 @@
 
   --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
   --fast: 120ms;
-  --normal: 180ms;
+  --normal: 160ms;
 
   --sidebar-w: 232px;
   --content-max: 1240px;
@@ -671,7 +671,7 @@ svg {
 @media (max-width: 860px) {
   .sidebar {
     transform: translateX(-102%);
-    transition: transform 220ms var(--ease);
+    transition: transform 160ms var(--ease);
     box-shadow: var(--shadow-pop);
     width: 264px;
   }
@@ -1568,7 +1568,6 @@ svg {
   height: 100%;
   border-radius: 999px;
   background: var(--accent);
-  transition: width 400ms var(--ease);
 }
 
 .meter-fill.success {

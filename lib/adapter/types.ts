@@ -153,6 +153,10 @@ export interface DirectoryListing {
   limit: number;
 }
 
+export type DirectorySort = "name" | "size" | "modified";
+export type BackupSort = "created" | "size" | "files" | "status" | "integrity";
+export type SortDirection = "asc" | "desc";
+
 export interface Backup {
   id: string;
   createdAt: string;
@@ -275,9 +279,16 @@ export interface UnriftAdapter {
     cursor?: string | null;
     limit?: number;
     search?: string;
+    sort?: DirectorySort;
+    direction?: SortDirection;
   }): Promise<DirectoryListing>;
   download(input: { path: string }): Promise<DownloadHandle>;
-  listBackups(input?: { cursor?: string | null; limit?: number }): Promise<BackupPage>;
+  listBackups(input?: {
+    cursor?: string | null;
+    limit?: number;
+    sort?: BackupSort;
+    direction?: SortDirection;
+  }): Promise<BackupPage>;
   startIntegrityCheck(): Promise<Job<IntegrityReport>>;
   getJob<T = unknown>(id: string): Promise<Job<T>>;
   previewRestore(backupId: string): Promise<RestorePreview>;

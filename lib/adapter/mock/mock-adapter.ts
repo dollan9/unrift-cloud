@@ -91,6 +91,8 @@ export class MockAdapter implements UnriftAdapter {
     cursor?: string | null;
     limit?: number;
     search?: string;
+    sort?: "name" | "size" | "modified";
+    direction?: "asc" | "desc";
   }): Promise<DirectoryListing> {
     await this.tick();
     return this.store.listDirectory(input);
@@ -113,7 +115,12 @@ export class MockAdapter implements UnriftAdapter {
     };
   }
 
-  async listBackups(input?: { cursor?: string | null; limit?: number }): Promise<BackupPage> {
+  async listBackups(input?: {
+    cursor?: string | null;
+    limit?: number;
+    sort?: "created" | "size" | "files" | "status" | "integrity";
+    direction?: "asc" | "desc";
+  }): Promise<BackupPage> {
     await this.tick();
     return this.store.getBackups(input);
   }

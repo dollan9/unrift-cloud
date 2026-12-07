@@ -34,14 +34,37 @@ export default async function LoginPage({
             Projects, knowledge, storage and protection in one place. One operator,
             one workspace — connected to Unrift without ceremony.
           </p>
+
+          <div className="login-facts">
+            <div className="login-fact">
+              <Icon name="shield" size={13} />
+              <span>Signed, HTTP-only session</span>
+              <span className="fact-value">12 h</span>
+            </div>
+            <div className="login-fact">
+              <Icon name="key" size={13} />
+              <span>Password + TOTP required</span>
+              <span className="fact-value">2FA</span>
+            </div>
+            <div className="login-fact">
+              <Icon name="lock" size={13} />
+              <span>Storage access is read-only</span>
+              <span className="fact-value">RO</span>
+            </div>
+            <div className="login-fact">
+              <Icon name="clock" size={13} />
+              <span>Operator timezone</span>
+              <span className="fact-value">Europe/Stockholm</span>
+            </div>
+          </div>
         </div>
 
         <div className="login-foot">
-          <span>Europe/Stockholm</span>
+          <span>Unrift Cloud</span>
           <span className="meta-sep">·</span>
           <span>Single operator</span>
           <span className="meta-sep">·</span>
-          <span>v1.0</span>
+          <span>Adapter v1.0</span>
         </div>
       </section>
 

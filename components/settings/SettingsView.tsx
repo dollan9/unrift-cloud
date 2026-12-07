@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/PageHeader";
+import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import type {
@@ -44,6 +45,39 @@ function modeLabel(mode: AdapterHealth["mode"]) {
 
 function statusLabel(status: AdapterHealth["status"]) {
   return status === "connected" ? "Connected" : status === "degraded" ? "Degraded" : "Disconnected";
+}
+
+
+function SurfaceNote({
+  icon,
+  title,
+  text,
+  requires,
+}: {
+  icon: "plug" | "devices" | "restore";
+  title: string;
+  text: string;
+  requires: string[];
+}) {
+  return (
+    <div className="surface-note">
+      <div className="surface-note-icon">
+        <Icon name={icon} size={14} />
+      </div>
+      <div className="surface-note-main">
+        <div className="surface-note-title">{title}</div>
+        <p className="surface-note-text">{text}</p>
+        <div className="surface-note-req">
+          <span>Requires</span>
+          {requires.map((item) => (
+            <span className="badge badge-mono" key={item}>
+              {item}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function PairingPanel({
@@ -168,11 +202,11 @@ function PairingPanel({
       </div>
 
       {!enabled ? (
-        <EmptyState
-          compact
+        <SurfaceNote
           icon="plug"
           title="Pairing requires a connection"
-          text="The panel must be connected before it can issue device codes."
+          text="After the handshake, issue a one-time code for each device. Codes expire after 10 minutes and can be claimed once."
+          requires={["pairing", "devices"]}
         />
       ) : session?.status === "waiting" ? (
         <div className="pairing-box">
@@ -322,12 +356,12 @@ function DevicesSection({
       </header>
 
       {!connected ? (
-        <div className="card-body">
-          <EmptyState
-            compact
+        <div className="card-body" style={{ paddingTop: 0 }}>
+          <SurfaceNote
             icon="devices"
             title="Device list unavailable"
-            text="Connect the panel to read registered devices and agents."
+            text="Registered desktops, servers and agents will appear here with platform, status and last seen. Revocation applies on the Unrift side."
+            requires={["devices", "pairing"]}
           />
         </div>
       ) : devices.length === 0 ? (
@@ -377,7 +411,7 @@ function DevicesSection({
                                 : "dot-muted"
                         }`}
                       />
-                      {device.status}
+                      {device.status.charAt(0).toUpperCase() + device.status.slice(1)}
                     </span>
                   </td>
                   <td className="cell-nowrap meta" data-label="Last seen">
@@ -543,12 +577,16 @@ function PolicySection({
       </header>
 
       {!connected || !policy ? (
-        <div className="card-body">
-          <EmptyState
-            compact
+        <div className="card-body" style={{ paddingTop: 0 }}>
+          <SurfaceNote
             icon="restore"
             title="Policy unavailable"
-            text="Backup policy is stored on the Unrift side and requires a connection."
+            text={
+              connected
+                ? "The policy could not be loaded from the adapter. Recheck the connection."
+                : "Frequency, retention, minimum snapshots and the storage alert threshold are owned by the Unrift instance."
+            }
+            requires={["policy", "backups"]}
           />
         </div>
       ) : (
@@ -737,13 +775,18 @@ function AccountSection({
         </div>
         <div className="setting-control">
           <div className="value-readonly">
-            <span className="mono">{session.sid.slice(0, 12)}…</span>
-            <span className="meta">
-              expires {formatFullDateTime(new Date(session.exp * 1000).toISOString(), timezone)}
-            </span>
+            <span className="mono value-readonly-text">{session.sid.slice(0, 12)}…</span>
+            <CopyButton
+              value={session.sid}
+              label="Copy session ID"
+              size={12}
+              title="Copy session ID"
+            />
           </div>
           <span className="field-hint">
-            Issued {formatFullDateTime(new Date(session.iat * 1000).toISOString(), timezone)} · 12h lifetime
+            Expires {formatFullDateTime(new Date(session.exp * 1000).toISOString(), timezone)} ·
+            issued {formatFullDateTime(new Date(session.iat * 1000).toISOString(), timezone)} · 12h
+            lifetime
           </span>
         </div>
       </div>
@@ -952,6 +995,9 @@ export function SettingsView({
   }
 
   const streamEnabled = connected && health.capabilities.events;
+  const enabledCapabilities = CAPABILITY_LABELS.filter(
+    ({ key }) => health.capabilities[key],
+  ).length;
 
   return (
     <>
@@ -959,8 +1005,8 @@ export function SettingsView({
         <nav className="settings-nav" aria-label="Settings sections">
           <a href="#connection">Connection</a>
           <a href="#devices">Devices</a>
-          <a href="#backup-policy">Backups & alerts</a>
-          <a href="#account">Account & security</a>
+          <a href="#backup-policy">Backups</a>
+          <a href="#account">Account</a>
           <a href="#appearance">Appearance</a>
         </nav>
 
@@ -1029,10 +1075,20 @@ export function SettingsView({
               </div>
               <div className="setting-control">
                 <div className="value-readonly">
-                  <span className="mono" style={{ fontSize: 11 }}>
+                  <span className="mono value-readonly-text">
                     {health.endpointLabel ?? "Not configured"}
                   </span>
-                  <span className="badge badge-mono">{health.protocolVersion}</span>
+                  <span className="inline-actions">
+                    <span className="badge badge-mono">{health.protocolVersion}</span>
+                    {health.endpointLabel ? (
+                      <CopyButton
+                        value={health.endpointLabel}
+                        label="Copy adapter endpoint"
+                        size={12}
+                        title="Copy endpoint"
+                      />
+                    ) : null}
+                  </span>
                 </div>
               </div>
             </div>
@@ -1068,7 +1124,9 @@ export function SettingsView({
               <div>
                 <div className="setting-label">Capabilities</div>
                 <div className="setting-desc">
-                  Only enabled capabilities are requested from the backend.
+                  {enabledCapabilities === 0
+                    ? "No capabilities are enabled until the handshake completes."
+                    : `${enabledCapabilities} of ${CAPABILITY_LABELS.length} capabilities enabled by the adapter.`}
                 </div>
               </div>
               <div className="setting-control">
@@ -1102,10 +1160,19 @@ export function SettingsView({
                       This deployment has no Unrift endpoint. Set the adapter environment
                       variables and redeploy — no credentials are entered in this interface.
                     </div>
-                    <div className="pill-row" style={{ marginTop: 8 }}>
-                      <span className="badge badge-mono">UNRIFT_ADAPTER=http</span>
-                      <span className="badge badge-mono">UNRIFT_BASE_URL</span>
-                      <span className="badge badge-mono">UNRIFT_API_TOKEN</span>
+                    <div className="env-block">
+                      <div className="env-block-head">
+                        <span>Environment</span>
+                        <CopyButton
+                          value={"UNRIFT_ADAPTER=http\nUNRIFT_BASE_URL=\nUNRIFT_API_TOKEN="}
+                          label="Copy environment template"
+                          size={12}
+                          title="Copy environment template"
+                        />
+                      </div>
+                      <div className="env-lines">
+                        {"UNRIFT_ADAPTER=http\nUNRIFT_BASE_URL=\nUNRIFT_API_TOKEN="}
+                      </div>
                     </div>
                   </div>
                 </div>
