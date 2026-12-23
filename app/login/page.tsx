@@ -44,11 +44,19 @@ export default async function LoginPage({
           </div>
           <div className="login-form-head">
             <h2>Sign in</h2>
+            {next.startsWith("/oauth/authorize") ? (
+              <p className="hint" style={{ marginTop: 6 }}>
+                Sign in to finish connecting <strong>UNRIFT Desktop</strong>.
+              </p>
+            ) : null}
           </div>
           <LoginForm next={next} />
           <div style={{ marginTop: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
             <span className="hint" style={{ fontSize: 12 }}>Need to connect an authenticator?</span>
-            <Link href="/signup" className="btn btn-secondary btn-sm">
+            <Link
+              href={next && next !== "/" ? `/signup?next=${encodeURIComponent(next)}` : "/signup"}
+              className="btn btn-secondary btn-sm"
+            >
               Sign up
             </Link>
           </div>

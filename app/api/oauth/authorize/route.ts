@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { originGuard, readJson } from "@/lib/api/respond";
-import { getConnectionsStore } from "@/lib/connections/store";
+import { getAuthConfig } from "@/lib/auth/config";
+import { FIRST_PARTY_DESKTOP_CLIENT_ID, getConnectionsStore } from "@/lib/connections/store";
 import { resolvePrincipal } from "@/lib/workspace/http";
 import type { PermissionProfile } from "@/lib/workspace/types";
 
@@ -14,23 +15,65 @@ export async function POST(request: Request) {
     await resolvePrincipal();
     const body = await readJson<Record<string, unknown>>(request);
     if (!body) return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+
     const clientId = String(body.client_id ?? "");
     const redirectUri = String(body.redirect_uri ?? "");
     const codeChallenge = String(body.code_challenge ?? "");
     const state = String(body.state ?? "");
-    const profile = (typeof body.profile === "string" ? body.profile : "full_workspace") as PermissionProfile;
+    const deviceId = typeof body.device_id === "string" ? body.device_id.slice(0, 128) : "";
+    const deviceName =
+      typeof body.device_name === "string" && body.device_name.trim()
+        ? body.device_name.trim().slice(0, 120)
+        : "UNRIFT Desktop";
+    const platform =
+      typeof body.platform === "string" && body.platform.trim()
+        ? body.platform.trim().slice(0, 40)
+        : "linux";
+    const appVersion =
+      typeof body.app_version === "string" && body.app_version.trim()
+        ? body.app_version.trim().slice(0, 40)
+        : "1.0.3";
+
+    const isFirstPartyDesktop = clientId === FIRST_PARTY_DESKTOP_CLIENT_ID;
+    const profile = (
+      typeof body.profile === "string" ? body.profile : "full_workspace"
+    ) as PermissionProfile;
+
     const store = getConnectionsStore();
     const client = await store.getOAuthClient(clientId);
-    if (!client || !client.redirectUris.includes(redirectUri) || !codeChallenge) {
-      return NextResponse.json({ error: "Invalid OAuth client or redirect_uri" }, { status: 400 });
+    if (
+      !client ||
+      !store.isAllowedRedirectUri(client, redirectUri) ||
+      !codeChallenge ||
+      (isFirstPartyDesktop && state.length < 16)
+    ) {
+      return NextResponse.json(
+        { error: "Invalid OAuth client, redirect_uri, or PKCE challenge" },
+        { status: 400 },
+      );
     }
+
     const issued = await store.createConnection({
-      name: client.clientName,
-      category: "web",
-      hostId: "claude-web",
+      name: isFirstPartyDesktop ? deviceName : client.clientName,
+      category: isFirstPartyDesktop ? "desktop" : "web",
+      hostId: isFirstPartyDesktop ? "unrift-desktop" : "claude-web",
       method: "oauth",
-      profile,
+      profile: isFirstPartyDesktop ? "full_workspace" : profile,
     });
+
+    if (isFirstPartyDesktop && deviceId) {
+      const authConfig = getAuthConfig();
+      await store.registerDesktopDevice({
+        connectionId: issued.connection.id,
+        installationId: deviceId,
+        accountName: authConfig?.accountName ?? process.env.AUTH_ACCOUNT_NAME?.trim() ?? "Owner",
+        accountEmail: authConfig?.accountEmail ?? process.env.AUTH_ACCOUNT_EMAIL?.trim() ?? "owner@unrift.local",
+        name: deviceName,
+        platform,
+        appVersion,
+      });
+    }
+
     const code = await store.createOAuthCode({
       clientId,
       connectionId: issued.connection.id,
@@ -38,6 +81,7 @@ export async function POST(request: Request) {
       codeChallenge,
       scopes: issued.connection.scopes,
     });
+
     const target = new URL(redirectUri);
     target.searchParams.set("code", code);
     if (state) target.searchParams.set("state", state);

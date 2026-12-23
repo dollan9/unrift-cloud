@@ -6,7 +6,7 @@ import { Icon } from "@/components/ui/Icon";
 
 type Step = "details" | "scan" | "done";
 
-export function SignupForm() {
+export function SignupForm({ next = "/" }: { next?: string }) {
   const [step, setStep] = useState<Step>("details");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -259,8 +259,14 @@ export function SignupForm() {
           {`AUTH_TOTP_SECRET=${secret}\nAUTH_ACCOUNT_NAME=${name.trim()}\nAUTH_ACCOUNT_EMAIL=${email.trim()}`}
         </div>
       </div>
-      <Link href="/login" className="btn btn-primary" style={{ textAlign: "center" }}>
-        Go to 6-digit sign in
+      <Link
+        href={next && next !== "/" ? `/login?next=${encodeURIComponent(next)}` : "/login"}
+        className="btn btn-primary"
+        style={{ textAlign: "center" }}
+      >
+        {next.startsWith("/oauth/authorize")
+          ? "Continue to sign in & authorize"
+          : "Go to 6-digit sign in"}
       </Link>
     </div>
   );

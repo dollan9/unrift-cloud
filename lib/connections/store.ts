@@ -8,17 +8,55 @@ import {
   type ConnectionCategory,
   type ConnectionMethod,
   type ConnectionRecord,
+  type DesktopDeviceRecord,
+  type DesktopSyncConfig,
   type OAuthAuthCodeRecord,
   type OAuthClientRecord,
   type PermissionProfile,
   type Principal,
 } from "@/lib/workspace/types";
 
+export const FIRST_PARTY_DESKTOP_CLIENT_ID = "unrift-desktop";
+
+export const DEFAULT_DESKTOP_SYNC_CONFIG: DesktopSyncConfig = {
+  memory: true,
+  knowledge: true,
+  rules: true,
+  skills: true,
+  softwareIntelligence: true,
+  projects: true,
+  tasks: true,
+  decisions: true,
+  channels: true,
+  checkpoints: true,
+  handoffs: true,
+  documents: true,
+  artifacts: true,
+  preferences: true,
+};
+
+/** RFC 8252 §7.3 loopback redirect validation for first-party UNRIFT Desktop. */
+export function isFirstPartyLoopbackRedirect(uri: string): boolean {
+  try {
+    const parsed = new URL(uri);
+    if (parsed.protocol !== "http:") return false;
+    if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") return false;
+    if (parsed.pathname !== "/oauth/callback") return false;
+    if (parsed.username || parsed.password || parsed.hash) return false;
+    if (!parsed.port) return false;
+    const port = Number(parsed.port);
+    return Number.isInteger(port) && port >= 1024 && port <= 65535;
+  } catch {
+    return false;
+  }
+}
+
 interface ConnectionsData {
   schemaVersion: 1;
   connections: ConnectionRecord[];
   oauthClients: OAuthClientRecord[];
   oauthCodes: OAuthAuthCodeRecord[];
+  devices: DesktopDeviceRecord[];
   updatedAt: string;
 }
 
@@ -85,6 +123,7 @@ export class ConnectionsStore {
       connections: [],
       oauthClients: [],
       oauthCodes: [],
+      devices: [],
       updatedAt: nowIso(),
     };
   }
@@ -100,6 +139,7 @@ export class ConnectionsStore {
           connections: Array.isArray(parsed.connections) ? parsed.connections : [],
           oauthClients: Array.isArray(parsed.oauthClients) ? parsed.oauthClients : [],
           oauthCodes: Array.isArray(parsed.oauthCodes) ? parsed.oauthCodes : [],
+          devices: Array.isArray(parsed.devices) ? parsed.devices : [],
           updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : nowIso(),
         };
       } catch (err) {
@@ -168,7 +208,10 @@ export class ConnectionsStore {
       name,
       category: input.category,
       hostId: input.hostId || "custom",
-      hostLabel: tpl?.label ?? input.hostId ?? "Custom",
+      hostLabel:
+        input.hostId === FIRST_PARTY_DESKTOP_CLIENT_ID
+          ? "UNRIFT Desktop"
+          : (tpl?.label ?? input.hostId ?? "Custom"),
       method: input.method,
       profile: input.profile,
       scopes,
@@ -361,7 +404,159 @@ export class ConnectionsStore {
 
   async getOAuthClient(clientId: string): Promise<OAuthClientRecord | null> {
     await this.init();
+    if (clientId === FIRST_PARTY_DESKTOP_CLIENT_ID) {
+      return {
+        clientId: FIRST_PARTY_DESKTOP_CLIENT_ID,
+        clientName: "UNRIFT Desktop",
+        redirectUris: [],
+        grantTypes: ["authorization_code", "refresh_token"],
+        createdAt: "2026-01-01T00:00:00.000Z",
+      };
+    }
     return this.data.oauthClients.find((c) => c.clientId === clientId) ?? null;
+  }
+
+  isAllowedRedirectUri(client: OAuthClientRecord, redirectUri: string): boolean {
+    if (client.clientId === FIRST_PARTY_DESKTOP_CLIENT_ID) {
+      return isFirstPartyLoopbackRedirect(redirectUri);
+    }
+    return client.redirectUris.includes(redirectUri);
+  }
+
+  // --- First-party Desktop Device Registration (deduplicated by installationId) ---
+  async listDesktopDevices(): Promise<DesktopDeviceRecord[]> {
+    await this.init();
+    return this.data.devices
+      .slice()
+      .sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))
+      .map((d) => structuredClone(d));
+  }
+
+  async getDesktopDeviceByConnection(connectionId: string): Promise<DesktopDeviceRecord | null> {
+    await this.init();
+    const d = this.data.devices.find((x) => x.connectionId === connectionId);
+    return d ? structuredClone(d) : null;
+  }
+
+  async registerDesktopDevice(input: {
+    connectionId: string;
+    installationId: string;
+    deviceId?: string;
+    accountName: string;
+    accountEmail: string;
+    workspaceId?: string;
+    workspaceName?: string;
+    name: string;
+    platform: string;
+    appVersion: string;
+    syncConfig?: Partial<DesktopSyncConfig>;
+  }): Promise<DesktopDeviceRecord> {
+    await this.init();
+    const installationId = input.installationId.trim();
+    if (!installationId || installationId.length > 128) {
+      throw new WorkspaceError("VALIDATION", "Valid installationId is required", 400);
+    }
+    const at = nowIso();
+    const mergedConfig: DesktopSyncConfig = {
+      ...DEFAULT_DESKTOP_SYNC_CONFIG,
+      ...(input.syncConfig ?? {}),
+    };
+    const existing = this.data.devices.find(
+      (d) => d.installationId === installationId || (input.deviceId && d.id === input.deviceId),
+    );
+    if (existing) {
+      // Prevent duplicate device records during retries/reconnections.
+      existing.connectionId = input.connectionId;
+      existing.accountName = input.accountName;
+      existing.accountEmail = input.accountEmail;
+      existing.workspaceId = input.workspaceId ?? existing.workspaceId;
+      existing.workspaceName = input.workspaceName ?? existing.workspaceName;
+      existing.name = input.name.trim() || existing.name;
+      existing.platform = input.platform.trim() || existing.platform;
+      existing.appVersion = input.appVersion.trim() || existing.appVersion;
+      existing.status = "online";
+      existing.revokedAt = null;
+      existing.syncConfig = input.syncConfig ? mergedConfig : existing.syncConfig;
+      existing.lastSeenAt = at;
+      existing.updatedAt = at;
+      await this.persist();
+      return structuredClone(existing);
+    }
+    const record: DesktopDeviceRecord = {
+      id: input.deviceId?.trim() || makeId("dev"),
+      installationId,
+      connectionId: input.connectionId,
+      accountName: input.accountName,
+      accountEmail: input.accountEmail,
+      workspaceId: input.workspaceId ?? "ws_default",
+      workspaceName: input.workspaceName ?? "Default Workspace",
+      name: input.name.trim() || "UNRIFT Desktop",
+      platform: input.platform.trim() || "linux",
+      appVersion: input.appVersion.trim() || "1.0.3",
+      status: "online",
+      syncConfig: mergedConfig,
+      lastSyncSeq: 0,
+      lastSyncAt: null,
+      lastSeenAt: at,
+      revokedAt: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    this.data.devices.push(record);
+    await this.persist();
+    return structuredClone(record);
+  }
+
+  async updateDesktopDeviceHeartbeat(
+    connectionId: string,
+    patch: {
+      lastSyncSeq?: number;
+      lastSyncAt?: string;
+      syncConfig?: Partial<DesktopSyncConfig>;
+      status?: "online" | "offline";
+    },
+  ): Promise<DesktopDeviceRecord | null> {
+    await this.init();
+    const device = this.data.devices.find((d) => d.connectionId === connectionId);
+    if (!device || device.status === "revoked") return null;
+    const at = nowIso();
+    device.lastSeenAt = at;
+    device.updatedAt = at;
+    if (patch.status) device.status = patch.status;
+    else device.status = "online";
+    if (typeof patch.lastSyncSeq === "number") device.lastSyncSeq = patch.lastSyncSeq;
+    if (typeof patch.lastSyncAt === "string") device.lastSyncAt = patch.lastSyncAt;
+    if (patch.syncConfig) {
+      device.syncConfig = { ...device.syncConfig, ...patch.syncConfig };
+    }
+    await this.persist();
+    return structuredClone(device);
+  }
+
+  async revokeDesktopDevice(deviceIdOrConnectionId: string): Promise<DesktopDeviceRecord> {
+    await this.init();
+    const device = this.data.devices.find(
+      (d) => d.id === deviceIdOrConnectionId || d.connectionId === deviceIdOrConnectionId,
+    );
+    if (!device) {
+      throw new WorkspaceError("NOT_FOUND", `Device not found: ${deviceIdOrConnectionId}`, 404);
+    }
+    const at = nowIso();
+    device.status = "revoked";
+    device.revokedAt = at;
+    device.updatedAt = at;
+    // Immediately revoke the underlying connection token as well.
+    const conn = this.data.connections.find((c) => c.id === device.connectionId);
+    if (conn) {
+      conn.status = "revoked";
+      conn.enabled = false;
+      conn.tokenHash = null;
+      conn.refreshTokenHash = null;
+      conn.revokedAt = at;
+      conn.updatedAt = at;
+    }
+    await this.persist();
+    return structuredClone(device);
   }
 
   async createOAuthCode(input: {

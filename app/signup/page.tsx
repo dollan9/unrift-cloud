@@ -2,12 +2,21 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SignupForm } from "@/components/auth/SignupForm";
 import { LogoMark, Wordmark } from "@/components/shell/Logo";
+import { safeNextPath } from "@/lib/auth/http";
 
 export const metadata: Metadata = {
   title: "Sign up",
 };
 
-export default function SignupPage() {
+export default async function SignupPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const params = await searchParams;
+  const next = safeNextPath(params.next);
+  const loginHref = next && next !== "/" ? `/login?next=${encodeURIComponent(next)}` : "/login";
+
   return (
     <main className="login-shell">
       <section className="login-brand-panel" aria-label="Unrift Cloud">
@@ -36,8 +45,13 @@ export default function SignupPage() {
           </div>
           <div className="login-form-head">
             <h2>Create account</h2>
+            {next.startsWith("/oauth/authorize") ? (
+              <p className="hint" style={{ marginTop: 6 }}>
+                After setup, you will return directly to authorize <strong>UNRIFT Desktop</strong>.
+              </p>
+            ) : null}
           </div>
-          <SignupForm />
+          <SignupForm next={next} />
           <div
             style={{
               marginTop: 16,
@@ -50,7 +64,7 @@ export default function SignupPage() {
             <span className="hint" style={{ fontSize: 12 }}>
               Already connected?
             </span>
-            <Link href="/login" className="btn btn-secondary btn-sm">
+            <Link href={loginHref} className="btn btn-secondary btn-sm">
               Sign in
             </Link>
           </div>

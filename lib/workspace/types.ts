@@ -622,6 +622,44 @@ export interface OAuthAuthCodeRecord {
   used: boolean;
 }
 
+export interface DesktopSyncConfig {
+  memory: boolean;
+  knowledge: boolean;
+  rules: boolean;
+  skills: boolean;
+  softwareIntelligence: boolean;
+  projects: boolean;
+  tasks: boolean;
+  decisions: boolean;
+  channels: boolean;
+  checkpoints: boolean;
+  handoffs: boolean;
+  documents: boolean;
+  artifacts: boolean;
+  preferences: boolean;
+}
+
+export interface DesktopDeviceRecord {
+  id: string;
+  installationId: string;
+  connectionId: string;
+  accountName: string;
+  accountEmail: string;
+  workspaceId: string;
+  workspaceName: string;
+  name: string;
+  platform: string;
+  appVersion: string;
+  status: "online" | "offline" | "revoked";
+  syncConfig: DesktopSyncConfig;
+  lastSyncSeq: number;
+  lastSyncAt: string | null;
+  lastSeenAt: string;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WorkspaceStateData {
   schemaVersion: number;
   syncSeq: number;
