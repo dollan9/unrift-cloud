@@ -23,6 +23,7 @@ const QUICK_ACTIONS: QuickAction[] = [
   { id: "go-db", label: "Open Structured Databases", hint: "Table / Board / Gallery", href: "/databases", icon: "table" },
   { id: "go-channels", label: "Open Channels", hint: "Messages & handoffs", href: "/channels", icon: "channels" },
   { id: "go-intel", label: "Open Intelligence Hub", hint: "Memory, rules, skills & lessons", href: "/intelligence", icon: "brain" },
+  { id: "go-agents", label: "Open Agents Workforce", hint: "Autonomous AI employees", href: "/agents", icon: "cpu" },
   { id: "go-ai", label: "Open AI Center", hint: "Assistants & diagnostics", href: "/ai", icon: "ai" },
   { id: "go-integrations", label: "Open Integrations Marketplace", hint: "Connect external apps", href: "/integrations", icon: "plug" },
   { id: "go-memory", label: "Open Memory", hint: "Permanent memory", href: "/memory", icon: "brain" },

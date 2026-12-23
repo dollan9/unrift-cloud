@@ -2,25 +2,27 @@ import { redirect } from "next/navigation";
 import { getAuthConfig } from "@/lib/auth/config";
 import { getCurrentSession } from "@/lib/auth/current";
 import { getWorkspaceStore } from "@/lib/workspace";
+import { resolvePrincipal } from "@/lib/workspace/http";
 import { AppShell } from "@/components/shell/AppShell";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Zero blocking external network calls in PanelLayout!
- * Upstream adapter health is fetched asynchronously on the client via /api/workspace/health
- * so switching tabs is instantaneous (<20ms).
+ * Accepts either a human owner session (`unrift_session`) or a verified isolated
+ * autonomous agent browser session (`unrift_agent_session` — never exposes owner email).
  */
 export default async function PanelLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   const session = await getCurrentSession();
-  if (!session) redirect("/login");
+  const principal = session ? null : await resolvePrincipal().catch(() => null);
+  if (!session && !principal) redirect("/login");
   const config = getAuthConfig();
   const store = getWorkspaceStore();
   const [approvals, syncState] = await Promise.all([
-    store.listApprovals().catch(() => []),
-    store.getSyncState(0, { headOnly: false }).catch(() => ({ conflicts: [] })),
+    session ? store.listApprovals().catch(() => []) : Promise.resolve([]),
+    session ? store.getSyncState(0, { headOnly: false }).catch(() => ({ conflicts: [] })) : Promise.resolve({ conflicts: [] }),
   ]);
   const pendingApprovals = approvals.filter((a) => a.status === "pending").length;
   const openConflicts = syncState.conflicts.filter((c) => !c.resolved).length;
@@ -33,10 +35,17 @@ export default async function PanelLayout({
         components: [],
         checkedAt: new Date().toISOString(),
       }}
-      account={{
-        name: config?.accountName ?? "Owner",
-        email: config?.accountEmail ?? "",
-      }}
+      account={
+        session
+          ? {
+              name: config?.accountName ?? "Owner",
+              email: config?.accountEmail ?? "",
+            }
+          : {
+              name: principal?.name ?? "Autonomous Agent",
+              email: "Agent AI session",
+            }
+      }
       version="2.0.0"
       pendingApprovals={pendingApprovals}
       inboxCount={inboxCount}

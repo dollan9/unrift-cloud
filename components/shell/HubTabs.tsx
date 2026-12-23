@@ -21,6 +21,7 @@ export const INTELLIGENCE_TABS: SectionTab[] = [
 ];
 
 export const AI_TABS: SectionTab[] = [
+  { href: "/agents", label: "Agents", icon: "cpu" },
   { href: "/ai", label: "AI Center", icon: "ai", exact: true },
   { href: "/connections", label: "Connections", icon: "plug" },
 ];

@@ -35,6 +35,11 @@ export const ALL_WORKSPACE_SCOPES: { id: string; group: string; label: string }[
   { id: "analytics:read", group: "Insights", label: "Read project & AI analytics" },
   { id: "sync:read", group: "Sync", label: "Read sync cursor & audit trail" },
   { id: "sync:write", group: "Sync", label: "Push incremental sync updates" },
+  { id: "agent:read", group: "Agents", label: "Inspect own agent profile, tasks & peers" },
+  { id: "agent:write", group: "Agents", label: "Send heartbeats & update execution instances" },
+  { id: "agent:memory", group: "Agents", label: "Read/write private agent working memory" },
+  { id: "agent:communicate", group: "Agents", label: "Send agent-to-agent messages & handoffs" },
+  { id: "agent:delegate", group: "Agents", label: "Delegate authorized tasks to peer agents" },
   { id: "integrations:read", group: "System", label: "Inspect capabilities & health" },
 ];
 
@@ -64,6 +69,11 @@ export const COLLABORATOR_SCOPES = [
   "files:write",
   "automations:read",
   "analytics:read",
+  "agent:read",
+  "agent:write",
+  "agent:memory",
+  "agent:communicate",
+  "agent:delegate",
   "integrations:read",
 ];
 

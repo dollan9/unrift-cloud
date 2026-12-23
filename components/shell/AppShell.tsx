@@ -99,6 +99,7 @@ export function AppShell({
           icon: "brain",
           matchPrefixes: ["/intelligence", "/memory", "/rules", "/skills"],
         },
+        { href: "/agents", label: "Agents", icon: "cpu", matchPrefixes: ["/agents"] },
         { href: "/ai", label: "AI Center", icon: "ai", matchPrefixes: ["/ai", "/connections"] },
         { href: "/universe", label: "Universe", icon: "universe" },
         { href: "/automations", label: "Automations", icon: "automations", badge: pendingApprovals || undefined },

@@ -1,3 +1,5 @@
+import { AUTONOMOUS_AGENT_INSTRUCTIONS } from "@/lib/agents/providers";
+import { getAgentsStore } from "@/lib/agents/store";
 import {
   connectDiscoverTools,
   connectExecuteAction,
@@ -24,6 +26,7 @@ export interface GatewayCapability {
     | "automations"
     | "insights"
     | "sync"
+    | "agents"
     | "connect"
     | "system";
   scope: string;
@@ -121,6 +124,18 @@ export const GATEWAY_CAPABILITIES: GatewayCapability[] = [
   { op: "connect.project.bindings", category: "connect", scope: "integrations:read", summary: "List external accounts and resources bound to a project", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
   { op: "connect.activity", category: "connect", scope: "integrations:read", summary: "Inspect recent UNRIFT Connect tool executions and webhook events", inputHint: "{ limit? }", schema: { type: "object", properties: { limit: { type: "number" } } } },
   { op: "connect.policy.get", category: "connect", scope: "integrations:read", summary: "Read workspace UNRIFT Connect assistant sharing and safety policy", inputHint: "{}", schema: { type: "object", properties: {} } },
+  // UNRIFT Agent — Persistent Autonomous Agent Identity, Memory, Messaging, Delegation & Locality
+  { op: "agent.self", category: "agents", scope: "agent:read", summary: "Bootstrap own persistent Agent ID, provider capabilities, assigned projects, open tasks, messages, handoffs, and instructions", inputHint: "{}", schema: { type: "object", properties: {} } },
+  { op: "agent.list", category: "agents", scope: "agent:read", summary: "List peer autonomous agents registered in the workspace (non-sensitive identity & role metadata only)", inputHint: "{ providerId?, role? }", schema: { type: "object", properties: { providerId: { type: "string" }, role: { type: "string" } } } },
+  { op: "agent.heartbeat", category: "agents", scope: "agent:write", summary: "Record real agent heartbeat, current task, model metadata, and execution instance status", inputHint: "{ status?, taskId?, projectId?, summary?, modelName?, executionId?, checkpointId? }", schema: { type: "object", properties: { status: { type: "string" }, taskId: { type: "string" }, projectId: { type: "string" }, summary: { type: "string" }, modelName: { type: "string" }, executionId: { type: "string" }, checkpointId: { type: "string" } } } },
+  { op: "agent.memory.list", category: "agents", scope: "agent:memory", summary: "Read own private agent working memory (separate from canonical shared intelligence)", inputHint: "{}", schema: { type: "object", properties: {} } },
+  { op: "agent.memory.write", category: "agents", scope: "agent:memory", summary: "Store a private agent working note (isolated from shared facts)", inputHint: "{ title, content, projectId?, category?, tags? }", schema: { type: "object", required: ["title", "content"], properties: { title: { type: "string" }, content: { type: "string" }, projectId: { type: "string" }, category: { type: "string" }, tags: { type: "array", items: { type: "string" } } } } },
+  { op: "agent.memory.promote", category: "agents", scope: "memory:write", summary: "Propose a private agent memory for canonical shared intelligence (always submitted unverified with provenance)", inputHint: "{ memoryId, kind? }", schema: { type: "object", required: ["memoryId"], properties: { memoryId: { type: "string" }, kind: { type: "string" } } } },
+  { op: "agent.message.list", category: "agents", scope: "agent:read", summary: "List structured agent-to-agent messages, collaboration requests, delegations, and handoffs", inputHint: "{ projectId?, limit? }", schema: { type: "object", properties: { projectId: { type: "string" }, limit: { type: "number" } } } },
+  { op: "agent.message.send", category: "agents", scope: "agent:communicate", summary: "Send a structured message, review request, blocker, finding, or handoff notice to another agent or workspace", inputHint: "{ toAgentId?, kind?, subject?, body, projectId?, taskId?, handoffId? }", schema: { type: "object", required: ["body"], properties: { toAgentId: { type: "string" }, kind: { type: "string" }, subject: { type: "string" }, body: { type: "string" }, projectId: { type: "string" }, taskId: { type: "string" }, handoffId: { type: "string" } } } },
+  { op: "agent.knowledge.propose", category: "agents", scope: "memory:write", summary: "Submit collective learning proposal (research, discovery, hypothesis, recommendation, or rejected approach) as unverified with strict provenance", inputHint: "{ title, content, classification?, kind?, projectId?, tags? }", schema: { type: "object", required: ["title", "content"], properties: { title: { type: "string" }, content: { type: "string" }, classification: { type: "string", enum: ["observation", "hypothesis", "recommendation", "rejected_approach", "solution", "mistake"] }, kind: { type: "string" }, projectId: { type: "string" }, tags: { type: "array", items: { type: "string" } } } } },
+  { op: "agent.task.delegate", category: "agents", scope: "agent:delegate", summary: "Delegate an authorized task to another registered autonomous agent with a structured handoff message", inputHint: "{ taskId, targetAgentId, note }", schema: { type: "object", required: ["taskId", "targetAgentId", "note"], properties: { taskId: { type: "string" }, targetAgentId: { type: "string" }, note: { type: "string" } } } },
+  { op: "agent.resources.classify", category: "agents", scope: "agent:read", summary: "Classify workspace/project resources as cloud, synced, or local_only so agents honestly report offline Desktop resources", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
 ];
 
 export function gatewaySearch(query = "", category?: string): Omit<GatewayCapability, "schema">[] {
@@ -563,6 +578,232 @@ export async function gatewayExecute(
     }
     case "connect.policy.get":
       return getConnectStore().getPolicy();
+    case "agent.self": {
+      const aStore = getAgentsStore();
+      const agent = await aStore.getAgentByAssistantId(principal.id) ?? (principal.role !== "owner" ? await aStore.getAgent(principal.id) : null);
+      const [tasks, messages, handoffs, rules] = await Promise.all([
+        store.listTasks(undefined, principal),
+        agent ? aStore.listMessages({ agentId: agent.id, limit: 20 }) : aStore.listMessages({ limit: 20 }),
+        store.listHandoffs(undefined, principal),
+        store.listIntelligence({ kind: "rule" }, principal),
+      ]);
+      const matchIds = new Set([principal.id, agent?.id].filter((x): x is string => Boolean(x)));
+      return {
+        identity: agent
+          ? {
+              id: agent.id,
+              name: agent.name,
+              provider: agent.providerName,
+              platform: agent.platformLabel,
+              role: agent.role,
+              permissionProfile: agent.permissionProfile,
+              scopes: agent.scopes,
+              allowedProjectIds: agent.allowedProjectIds,
+              capabilities: agent.capabilityProfile,
+            }
+          : { id: principal.id, name: principal.name, role: principal.role, scopes: principal.scopes },
+        assignedTasks: tasks.filter((t) => (t.assignedAssistantId && matchIds.has(t.assignedAssistantId)) || (t.claim?.assistantId && matchIds.has(t.claim.assistantId))).slice(0, 25),
+        messages,
+        pendingHandoffs: handoffs.filter((h) => !h.targetAssistant || matchIds.has(h.targetAssistant)).slice(0, 10),
+        effectiveRules: rules.slice(0, 15).map((r) => ({ id: r.id, title: r.title, precedence: r.precedence, summary: r.summary })),
+        instructions: AUTONOMOUS_AGENT_INSTRUCTIONS,
+      };
+    }
+    case "agent.list": {
+      const peers = await getAgentsStore().listAgents({
+        providerId: str("providerId") || undefined,
+        role: str("role") || undefined,
+      });
+      return peers.map((a) => ({
+        id: a.id,
+        name: a.name,
+        providerName: a.providerName,
+        platformLabel: a.platformLabel,
+        role: a.role,
+        connectionState: a.connectionState,
+        authState: a.authState,
+        lastActivityAt: a.lastActivityAt,
+        currentTaskId: a.currentTaskId,
+      }));
+    }
+    case "agent.heartbeat": {
+      const aStore = getAgentsStore();
+      const agent = await aStore.getAgentByAssistantId(principal.id);
+      if (!agent) throw new WorkspaceError("NOT_FOUND", "No persistent autonomous agent identity linked to this credential", 404);
+      return aStore.recordHeartbeat(agent.id, {
+        status: (str("status") as "running" | "waiting" | "completed" | "failed" | "suspended") || undefined,
+        taskId: str("taskId") || undefined,
+        projectId: str("projectId") || undefined,
+        summary: str("summary") || undefined,
+        modelName: str("modelName") || undefined,
+        executionId: str("executionId") || undefined,
+        checkpointId: str("checkpointId") || undefined,
+      });
+    }
+    case "agent.memory.list": {
+      const aStore = getAgentsStore();
+      const agent = await aStore.getAgentByAssistantId(principal.id);
+      if (!agent) throw new WorkspaceError("NOT_FOUND", "No autonomous agent linked to this credential", 404);
+      return aStore.listPrivateMemories(agent.id);
+    }
+    case "agent.memory.write": {
+      const aStore = getAgentsStore();
+      const agent = await aStore.getAgentByAssistantId(principal.id);
+      if (!agent) throw new WorkspaceError("NOT_FOUND", "No autonomous agent linked to this credential", 404);
+      return aStore.createPrivateMemory(agent.id, {
+        title: str("title"),
+        content: str("content"),
+        projectId: str("projectId") || null,
+        category: str("category") || "working_note",
+        tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+      });
+    }
+    case "agent.memory.promote": {
+      const aStore = getAgentsStore();
+      const agent = await aStore.getAgentByAssistantId(principal.id);
+      if (!agent) throw new WorkspaceError("NOT_FOUND", "No autonomous agent linked to this credential", 404);
+      const list = await aStore.listPrivateMemories(agent.id);
+      const mem = list.find((m) => m.id === str("memoryId"));
+      if (!mem) throw new WorkspaceError("NOT_FOUND", "Private memory not found", 404);
+      const kind = (["memory", "lesson", "mistake", "solution", "domain", "software", "decision"].includes(str("kind"))
+        ? str("kind")
+        : "memory") as IntelligenceKind;
+      const intel = await store.createIntelligence(
+        {
+          kind,
+          scope: mem.projectId ? "project" : "global",
+          projectId: mem.projectId,
+          title: mem.title,
+          content: mem.content,
+          tags: [...mem.tags, "agent-proposal", agent.platformId],
+          provenance: `agent:${agent.id}:${agent.platformId}`,
+          verification: "unverified",
+        },
+        principal,
+      );
+      await aStore.markMemoryPromoted(mem.id, intel.id);
+      return { promoted: true, intelligence: intel };
+    }
+    case "agent.message.list": {
+      const aStore = getAgentsStore();
+      const agent = await aStore.getAgentByAssistantId(principal.id);
+      return aStore.listMessages({
+        agentId: agent?.id,
+        projectId: str("projectId") || undefined,
+        limit: typeof args.limit === "number" ? args.limit : 50,
+      });
+    }
+    case "agent.message.send": {
+      const aStore = getAgentsStore();
+      const fromAgent = await aStore.getAgentByAssistantId(principal.id);
+      return aStore.sendMessage({
+        fromAgentId: fromAgent?.id ?? null,
+        fromName: fromAgent?.name ?? principal.name,
+        toAgentId: str("toAgentId") || null,
+        projectId: str("projectId") || null,
+        taskId: str("taskId") || null,
+        handoffId: str("handoffId") || null,
+        kind: (str("kind") as "message" | "collaboration" | "review_request" | "delegation" | "handoff" | "blocker" | "finding") || "message",
+        subject: str("subject") || "",
+        body: str("body"),
+      });
+    }
+    case "agent.knowledge.propose": {
+      const aStore = getAgentsStore();
+      const agent = await aStore.getAgentByAssistantId(principal.id);
+      const classification = str("classification") || "observation";
+      const kind = (["memory", "lesson", "mistake", "solution", "domain", "software", "decision"].includes(str("kind"))
+        ? str("kind")
+        : classification === "mistake"
+          ? "mistake"
+          : classification === "solution"
+            ? "solution"
+            : "domain") as IntelligenceKind;
+      const tags = [
+        ...(Array.isArray(args.tags) ? args.tags.map(String) : []),
+        `classification:${classification}`,
+        "agent-proposal",
+        ...(agent ? [agent.platformId] : []),
+      ];
+      // Strict collective-learning integrity: agent proposals ALWAYS start unverified with provenance.
+      const intel = await store.createIntelligence(
+        {
+          kind,
+          scope: str("projectId") ? "project" : "global",
+          projectId: str("projectId") || null,
+          title: str("title"),
+          content: str("content"),
+          tags,
+          provenance: agent ? `agent:${agent.id}:${agent.platformId}` : `principal:${principal.id}`,
+          verification: "unverified",
+        },
+        principal,
+      );
+      if (agent) {
+        await aStore.recordActivity({
+          agentId: agent.id,
+          eventType: "knowledge",
+          action: "agent.knowledge.propose",
+          resourceType: "intelligence",
+          resourceId: intel.id,
+          projectId: intel.projectId,
+          outcome: "ok",
+          detail: `Proposed ${classification}: ${intel.title}`,
+        });
+      }
+      return intel;
+    }
+    case "agent.task.delegate": {
+      const aStore = getAgentsStore();
+      const target = await aStore.getAgent(str("targetAgentId"));
+      if (!target) throw new WorkspaceError("NOT_FOUND", "Target agent not found", 404);
+      const task = await store.updateTask(
+        str("taskId"),
+        { assignedAssistantId: target.assistantId ?? target.id },
+        principal,
+      );
+      const fromAgent = await aStore.getAgentByAssistantId(principal.id);
+      const message = await aStore.sendMessage({
+        fromAgentId: fromAgent?.id ?? null,
+        fromName: fromAgent?.name ?? principal.name,
+        toAgentId: target.id,
+        projectId: task.projectId,
+        taskId: task.id,
+        kind: "delegation",
+        subject: `Task delegated: ${task.key} ${task.title}`,
+        body: str("note"),
+      });
+      return { task, message, note: "Target agent can retrieve this queued delegation on its next run (no remote push activation assumed)." };
+    }
+    case "agent.resources.classify": {
+      const projectId = str("projectId") || undefined;
+      const [projects, tasks, docs, intel, artifacts] = await Promise.all([
+        store.listProjects(principal),
+        store.listTasks({ projectId }, principal),
+        store.listDocs({ projectId }, principal),
+        store.listIntelligence({ projectId }, principal),
+        store.listArtifacts(projectId, principal),
+      ]);
+      const localArtifacts = artifacts.filter((a) => a.location === "local");
+      const cloudArtifacts = artifacts.filter((a) => a.location !== "local");
+      return {
+        desktopRequired: false,
+        cloud: {
+          available: true,
+          counts: { docs: docs.length, intelligence: intel.length, artifacts: cloudArtifacts.length },
+        },
+        synced: {
+          available: true,
+          counts: { projects: projects.length, tasks: tasks.length },
+        },
+        localOnly: {
+          available: false,
+          reason: "Local-only files require the user's Desktop runtime online; never fabricated by UNRIFT Cloud.",
+          counts: { artifacts: localArtifacts.length },
+          items: localArtifacts.slice(0, 20).map((a) => ({ id: a.id, name: a.name, path: a.pathOrUrl })),
+        },
+      };
+    }
     default:
       throw new WorkspaceError("NOT_FOUND", `Unknown gateway operation: ${op}`, 404);
   }

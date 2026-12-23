@@ -1,3 +1,4 @@
+import { AUTONOMOUS_AGENT_INSTRUCTIONS } from "@/lib/agents/providers";
 import { gatewayExecute, gatewaySchema, gatewaySearch } from "@/lib/workspace/gateway";
 import type { WorkspaceStore } from "@/lib/workspace/store";
 import type { ConnectionRecord, Principal } from "@/lib/workspace/types";
@@ -159,6 +160,42 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "unrift_agent_bootstrap",
+    description: "Autonomous Agent AI session bootstrap: returns permanent Agent ID, provider capabilities, assigned tasks, unread messages, pending handoffs, effective rules, and lifecycle instructions.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "unrift_agent_heartbeat",
+    description: "Report real autonomous agent heartbeat, current task, execution state, and optional model metadata.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["running", "waiting", "completed", "failed", "suspended"] },
+        taskId: { type: "string" },
+        projectId: { type: "string" },
+        summary: { type: "string" },
+        modelName: { type: "string" },
+        executionId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "unrift_agent_message",
+    description: "Send a structured agent-to-agent message, review request, finding, blocker, or handoff notice.",
+    inputSchema: {
+      type: "object",
+      required: ["body"],
+      properties: {
+        toAgentId: { type: "string" },
+        kind: { type: "string", enum: ["message", "collaboration", "review_request", "delegation", "handoff", "blocker", "finding"] },
+        subject: { type: "string" },
+        body: { type: "string" },
+        projectId: { type: "string" },
+        taskId: { type: "string" },
+      },
+    },
+  },
 ];
 
 export async function handleMcpRpc(
@@ -243,6 +280,12 @@ export async function handleMcpRpc(
           data = await gatewayExecute(store, "connect.tools.search", args, principal);
         } else if (name === "unrift_connect_execute") {
           data = await gatewayExecute(store, "connect.tools.execute", args, principal);
+        } else if (name === "unrift_agent_bootstrap") {
+          data = await gatewayExecute(store, "agent.self", {}, principal);
+        } else if (name === "unrift_agent_heartbeat") {
+          data = await gatewayExecute(store, "agent.heartbeat", args, principal);
+        } else if (name === "unrift_agent_message") {
+          data = await gatewayExecute(store, "agent.message.send", args, principal);
         } else {
           return err(-32601, `Unknown tool: ${name}`);
         }
@@ -268,6 +311,8 @@ export async function handleMcpRpc(
           { uri: "unrift://connection/self", name: "Connection Identity", mimeType: "application/json" },
           { uri: "unrift://connect/apps", name: "UNRIFT Connect Discoverable Apps", mimeType: "application/json" },
           { uri: "unrift://connect/accounts", name: "UNRIFT Connect Authorized External Accounts", mimeType: "application/json" },
+          { uri: "unrift://agent/self", name: "Autonomous Agent Identity & Work Queue", mimeType: "application/json" },
+          { uri: "unrift://agent/instructions", name: "UNRIFT Autonomous Agent Lifecycle Instructions", mimeType: "text/plain" },
         ],
       });
     case "resources/read": {
@@ -280,6 +325,8 @@ export async function handleMcpRpc(
         else if (uri === "unrift://connection/self") data = { id: connection.id, name: connection.name, profile: connection.profile, scopes: connection.scopes };
         else if (uri === "unrift://connect/apps") data = await gatewayExecute(store, "connect.apps.list", {}, principal);
         else if (uri === "unrift://connect/accounts") data = await gatewayExecute(store, "connect.accounts.list", {}, principal);
+        else if (uri === "unrift://agent/self") data = await gatewayExecute(store, "agent.self", {}, principal);
+        else if (uri === "unrift://agent/instructions") return ok({ contents: [{ uri, mimeType: "text/plain", text: AUTONOMOUS_AGENT_INSTRUCTIONS }] });
         else return err(-32002, `Resource not found: ${uri}`);
         return ok({ contents: [{ uri, mimeType: "application/json", text: JSON.stringify(data) }] });
       } catch (e) {

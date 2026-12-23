@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { AGENT_SESSION_COOKIE, verifyAgentSessionToken } from "@/lib/agents/browser-session";
 import { SESSION_COOKIE, verifySession } from "@/lib/auth/session";
 
 const PUBLIC_PATHS = new Set([
@@ -19,21 +20,25 @@ const PUBLIC_PATHS = new Set([
   "/api/devices/heartbeat",
   "/api/devices/revoke",
   "/api/cloud-sync",
+  "/api/agents/browser-session",
   "/.well-known/oauth-authorization-server",
   "/.well-known/oauth-protected-resource",
   "/.well-known/mcp",
 ]);
 
-function isPublic(pathname: string, hasBearer: boolean): boolean {
+function isPublic(pathname: string, method: string, hasBearer: boolean): boolean {
   if (PUBLIC_PATHS.has(pathname)) return true;
+  // External autonomous agents may submit pending authorization requests (approval required in Cloud).
+  if (pathname === "/api/agents/requests" && method === "POST") return true;
   // Incoming HMAC-verified UNRIFT Connect webhooks
   if (/^\/api\/connect\/webhooks\/[^/]+$/.test(pathname)) return true;
-  // Authenticated machine Bearer access to private artifact upload/download and UNRIFT Connect APIs
+  // Authenticated machine Bearer access to private artifact upload/download, Connect, and Agents APIs
   if (
     hasBearer &&
     (pathname === "/api/workspace/artifacts/upload" ||
       /^\/api\/workspace\/artifacts\/[^/]+\/download$/.test(pathname) ||
-      pathname.startsWith("/api/connect/"))
+      pathname.startsWith("/api/connect/") ||
+      pathname.startsWith("/api/agents/"))
   ) {
     return true;
   }
@@ -46,16 +51,20 @@ export async function middleware(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   const session =
     secret && token ? await verifySession(secret, token) : null;
+  const agentToken = request.cookies.get(AGENT_SESSION_COOKIE)?.value;
+  const agentSession =
+    !session && secret && agentToken ? await verifyAgentSessionToken(secret, agentToken) : null;
 
   if (pathname === "/login" || pathname === "/signup") {
     if (session) return NextResponse.redirect(new URL("/", request.url));
+    if (agentSession) return NextResponse.redirect(new URL(`/agents/${agentSession.agentId}`, request.url));
     return NextResponse.next();
   }
 
   const hasBearer = Boolean(request.headers.get("authorization")?.startsWith("Bearer "));
-  if (isPublic(pathname, hasBearer)) return NextResponse.next();
+  if (isPublic(pathname, request.method, hasBearer)) return NextResponse.next();
 
-  if (!session) {
+  if (!session && !agentSession) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json(
         { error: "Authentication required", code: "UNAUTHENTICATED" },
