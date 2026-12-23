@@ -237,7 +237,7 @@ export function ConnectMarketplaceClient({
       await fetchCatalog({ nextOffset: 0, append: false });
       toast({
         title: "Catalog refreshed",
-        message: `${(json.counts?.totalApps ?? counts.totalApps).toLocaleString()} integrations synchronized.`,
+        message: `${(json.counts?.totalApps ?? counts.totalApps).toLocaleString("en-US")} integrations synchronized.`,
         kind: "success",
       });
     } catch (err) {
@@ -475,7 +475,7 @@ export function ConnectMarketplaceClient({
               >
                 <Icon name="globe" size={13} />
                 Discover
-                <span className="mkt-tab-count">{counts.totalApps.toLocaleString()}</span>
+                <span className="mkt-tab-count">{counts.totalApps.toLocaleString("en-US")}</span>
               </button>
               <button
                 type="button"
@@ -520,7 +520,7 @@ export function ConnectMarketplaceClient({
 
             <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: "var(--text-muted)" }}>
               {counts.lastCatalogSyncAt ? (
-                <span>Updated {new Date(counts.lastCatalogSyncAt).toLocaleDateString()}</span>
+                <span>Updated {counts.lastCatalogSyncAt.slice(0, 10)}</span>
               ) : null}
               <button
                 type="button"
@@ -547,7 +547,7 @@ export function ConnectMarketplaceClient({
                     className="mkt-search-input"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder={`Search ${counts.totalApps.toLocaleString()} applications, MCP servers, or APIs...`}
+                    placeholder={`Search ${counts.totalApps.toLocaleString("en-US")} applications, MCP servers, or APIs...`}
                     aria-label="Search integrations"
                   />
                 </div>
@@ -639,7 +639,7 @@ export function ConnectMarketplaceClient({
                             : "All integrations"}
                       </h2>
                       <span style={{ fontSize: 12, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
-                        {loadingCatalog ? "Updating..." : `${total.toLocaleString()} results`}
+                        {loadingCatalog ? "Updating..." : `${total.toLocaleString("en-US")} results`}
                       </span>
                     </div>
 
@@ -730,7 +730,7 @@ export function ConnectMarketplaceClient({
                         >
                           {loadingCatalog
                             ? "Loading..."
-                            : `Load more (${apps.length.toLocaleString()} of ${total.toLocaleString()})`}
+                            : `Load more (${apps.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")})`}
                         </button>
                       </div>
                     ) : null}
@@ -761,7 +761,7 @@ export function ConnectMarketplaceClient({
                       onClick={() => setConnectedOnly(false)}
                     >
                       <span>All applications</span>
-                      <span className="mkt-filter-count">{counts.totalApps.toLocaleString()}</span>
+                      <span className="mkt-filter-count">{counts.totalApps.toLocaleString("en-US")}</span>
                     </button>
                     <button
                       type="button"
@@ -818,7 +818,7 @@ export function ConnectMarketplaceClient({
                         onClick={() => setCategory("all")}
                       >
                         <span>All Categories</span>
-                        <span className="mkt-filter-count">{counts.totalApps.toLocaleString()}</span>
+                        <span className="mkt-filter-count">{counts.totalApps.toLocaleString("en-US")}</span>
                       </button>
                       {sortedCategories.map((c) => {
                         const cnt = counts.categoryCounts[c.id] ?? 0;
@@ -832,7 +832,7 @@ export function ConnectMarketplaceClient({
                             onClick={() => setCategory(c.id)}
                           >
                             <span>{c.label}</span>
-                            <span className="mkt-filter-count">{cnt.toLocaleString()}</span>
+                            <span className="mkt-filter-count">{cnt.toLocaleString("en-US")}</span>
                           </button>
                         );
                       })}
@@ -868,7 +868,7 @@ export function ConnectMarketplaceClient({
                     No integrations are connected yet. Browse the catalog to authorize an application once for all assistants.
                   </p>
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab("discover")}>
-                    Browse {counts.totalApps.toLocaleString()} integrations
+                    Browse {counts.totalApps.toLocaleString("en-US")} integrations
                   </button>
                 </div>
               ) : (
@@ -1206,7 +1206,7 @@ export function ConnectMarketplaceClient({
                           {ex.appSlug} · <code>{ex.actionName}</code>
                         </div>
                         <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                          {ex.assistantName} · {ex.externalLatencyMs + ex.unriftOverheadMs} ms · {new Date(ex.createdAt).toLocaleString()}
+                          {ex.assistantName} · {ex.externalLatencyMs + ex.unriftOverheadMs} ms · {new Date(ex.createdAt).toLocaleString("en-US")}
                           {ex.summary ? ` · ${ex.summary}` : ""}
                         </div>
                       </div>
@@ -1272,7 +1272,7 @@ export function ConnectMarketplaceClient({
                   <div>
                     <strong>{p.label}</strong>
                     <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                      Status: {p.status} · {p.catalogAppCount.toLocaleString()} upstream apps
+                      Status: {p.status} · {p.catalogAppCount.toLocaleString("en-US")} upstream apps
                       {p.lastError ? ` · ${p.lastError}` : ""}
                     </div>
                   </div>

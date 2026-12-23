@@ -73,7 +73,7 @@ export function AppLogo({
       [
         localSrc,
         logoUrl && (logoUrl.startsWith("https://") || logoUrl.startsWith("/")) ? logoUrl : null,
-        `/api/connect/logo/${encodeURIComponent(cleanSlug)}`,
+        `/api/connect/logo/${encodeURIComponent(cleanSlug)}?v=2`,
       ].filter((x): x is string => Boolean(x)),
     ),
   );
