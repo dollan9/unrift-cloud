@@ -22,3 +22,5 @@ blob-report/
 
 # HiDrive encrypted token store (local/server)
 .unrift/
+
+.unrift-workspace/
