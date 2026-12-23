@@ -4,6 +4,9 @@ import { getAuthConfig } from "@/lib/auth/config";
 import { FIRST_PARTY_DESKTOP_CLIENT_ID, getConnectionsStore } from "@/lib/connections/store";
 import { resolvePrincipal } from "@/lib/workspace/http";
 import type { PermissionProfile } from "@/lib/workspace/types";
+import { WorkspaceError } from "@/lib/workspace/types";
+import { assertOwner } from "@/lib/workspace/security";
+import { oauthHostMetadata } from "@/lib/connections/plugin-catalog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +15,7 @@ export async function POST(request: Request) {
   const blocked = originGuard(request);
   if (blocked) return blocked;
   try {
-    await resolvePrincipal();
+    assertOwner(await resolvePrincipal());
     const body = await readJson<Record<string, unknown>>(request);
     if (!body) return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
 
@@ -39,12 +42,15 @@ export async function POST(request: Request) {
       typeof body.profile === "string" ? body.profile : "full_workspace"
     ) as PermissionProfile;
 
+    if (!isFirstPartyDesktop && !["full_workspace", "collaborator", "readonly"].includes(profile)) {
+      throw new WorkspaceError("VALIDATION", "Choose a supported OAuth access profile", 400);
+    }
     const store = getConnectionsStore();
     const client = await store.getOAuthClient(clientId);
     if (
       !client ||
       !store.isAllowedRedirectUri(client, redirectUri) ||
-      !codeChallenge ||
+      !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge) ||
       (isFirstPartyDesktop && state.length < 16)
     ) {
       return NextResponse.json(
@@ -53,10 +59,10 @@ export async function POST(request: Request) {
       );
     }
 
+    const host = isFirstPartyDesktop ? { category: "desktop" as const, hostId: "unrift-desktop" } : oauthHostMetadata(client.clientName);
     const issued = await store.createConnection({
       name: isFirstPartyDesktop ? deviceName : client.clientName,
-      category: isFirstPartyDesktop ? "desktop" : "web",
-      hostId: isFirstPartyDesktop ? "unrift-desktop" : "claude-web",
+      ...host,
       method: "oauth",
       profile: isFirstPartyDesktop ? "full_workspace" : profile,
     });
@@ -89,7 +95,7 @@ export async function POST(request: Request) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Authorization failed" },
-      { status: 401 },
+      { status: err instanceof WorkspaceError ? err.status : 401 },
     );
   }
 }

@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "unrift": {
+      "url": "https://unrift-cloud.vercel.app/api/mcp"
+    }
+  }
+}

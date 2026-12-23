@@ -401,6 +401,12 @@ export function ConnectAgentModal({
               </div>
             )}
 
+            <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",fontSize:12}}>
+              <a href="/install/unrift-agent.zip" download className="btn btn-secondary btn-sm">Download agent plugin</a>
+              <a href="/install/unrift-agent-antigravity.zip" download className="btn btn-secondary btn-sm">Antigravity package</a>
+              <span className="hint">For supported hosts. The invitation registers this agent identity.</span>
+            </div>
+
             {/* Live backend-driven invitation state */}
             <div className="cag-status-bar">
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>

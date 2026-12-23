@@ -21,6 +21,20 @@ export async function OPTIONS() {
 
 export async function GET(request: Request) {
   const baseUrl = resolveBaseUrl(request);
+  // The endpoint is stateless: stream-capable MCP clients may probe GET.
+  // Challenge unauthenticated probes; authorized clients can use POST JSON-RPC.
+  if ((request.headers.get("accept") ?? "").includes("text/event-stream")) {
+    try {
+      await authenticateMachineRequest(request);
+      return new NextResponse(null, { status: 405, headers: { ...CORS, Allow: "POST, DELETE, OPTIONS" } });
+    } catch (error) {
+      const status = error instanceof WorkspaceError ? error.status : 500;
+      return NextResponse.json({ error: "MCP authorization required" }, {
+        status,
+        headers: { ...CORS, ...(status === 401 ? { "WWW-Authenticate": `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"` } : {}) },
+      });
+    }
+  }
   return NextResponse.json(
     {
       name: "unrift-cloud-mcp",

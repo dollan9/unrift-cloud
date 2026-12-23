@@ -1,3 +1,4 @@
+import { assertOwner } from "@/lib/workspace/security";
 import { originGuard, readJson } from "@/lib/api/respond";
 import { getConnectionsStore } from "@/lib/connections/store";
 import { resolvePrincipal, wsError, wsJson } from "@/lib/workspace/http";
@@ -7,7 +8,7 @@ export const runtime = "nodejs";
 
 export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
-    await resolvePrincipal();
+    assertOwner(await resolvePrincipal());
     const { id } = await ctx.params;
     return wsJson({ connection: await getConnectionsStore().getConnection(id) });
   } catch (error) {
@@ -19,7 +20,7 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
   const blocked = originGuard(request);
   if (blocked) return blocked;
   try {
-    await resolvePrincipal();
+    assertOwner(await resolvePrincipal());
     const { id } = await ctx.params;
     const body = await readJson<Record<string, unknown>>(request);
     if (!body) return wsJson({ error: "Invalid JSON body", code: "VALIDATION" }, 400);
@@ -41,7 +42,7 @@ export async function DELETE(request: Request, ctx: { params: Promise<{ id: stri
   const blocked = originGuard(request);
   if (blocked) return blocked;
   try {
-    await resolvePrincipal();
+    assertOwner(await resolvePrincipal());
     const { id } = await ctx.params;
     await getConnectionsStore().removeConnection(id);
     return wsJson({ ok: true });

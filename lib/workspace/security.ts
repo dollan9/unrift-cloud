@@ -67,6 +67,13 @@ export function assertProjectAccess(principal: Principal, projectId: string | nu
   }
 }
 
+/** Protected credential grants and administration are owner-only. */
+export function assertOwner(principal: Principal): void {
+  if (principal.role !== "owner") {
+    throw new WorkspaceError("FORBIDDEN", "Only the workspace owner may authorize or manage connections", 403);
+  }
+}
+
 export function assertScope(principal: Principal, required: string): void {
   if (principal.scopes.includes("*") || principal.scopes.includes(required)) return;
   throw new WorkspaceError("FORBIDDEN", `Missing required scope: ${required}`, 403);

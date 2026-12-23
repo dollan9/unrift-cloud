@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
+import { PluginInstallCard } from "@/components/workspace/PluginInstallCard";
+import { isPluginHost } from "@/lib/connections/plugin-catalog";
 import { useToast } from "@/components/ui/Toast";
 import { HOST_TEMPLATES, getHostTemplate } from "@/lib/connections/hosts";
 import { ALL_WORKSPACE_SCOPES } from "@/lib/connections/permissions";
@@ -173,6 +175,7 @@ export function ConnectionsClient({
 
   return (
     <div className="ws-grid">
+      <PluginInstallCard baseUrl={baseUrl} />
       <div className="ws-grid-4">
         <div className="ws-kpi">
           <span className="ws-kpi-label">Active connections</span>
@@ -235,7 +238,7 @@ export function ConnectionsClient({
           }}
         >
           <Icon name="plus" size={13} />
-          {wizardOpen ? "Close wizard" : "Add connection"}
+          {wizardOpen ? "Close wizard" : "Manual connection"}
         </button>
       </div>
 
@@ -312,6 +315,7 @@ export function ConnectionsClient({
                   </button>
                 ))}
               </div>
+              {isPluginHost(activeHost.id) ? <PluginInstallCard key={activeHost.id} baseUrl={baseUrl} initialHost={activeHost.id} compact /> : null}
               <div className="ws-toolbar">
                 <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Method:</span>
                 {activeHost.supportedMethods.map((m) => (

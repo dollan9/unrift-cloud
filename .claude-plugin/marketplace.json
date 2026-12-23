@@ -1,0 +1,14 @@
+{
+  "name": "unrift",
+  "owner": {
+    "name": "UNRIFT"
+  },
+  "plugins": [
+    {
+      "name": "unrift",
+      "source": "./plugins/unrift-claude",
+      "description": "Your AI tools. One shared memory. Connect to UNRIFT for project context, tasks, knowledge, and agent handoffs."
+    }
+  ],
+  "description": "Private UNRIFT workspace plugins with secure remote MCP and shared workflows."
+}

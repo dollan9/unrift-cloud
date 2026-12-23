@@ -16,7 +16,11 @@
 | `POST /api/oauth/token` | PKCE `S256` / refresh token | Authorization code exchange & refresh-token rotation |
 | `/api/workspace/connections/**` | Human TOTP session | Connections management, token rotation, revocation & live test probe |
 
-## 2. Host Compatibility Matrix
+## 2. Installable plugins
+
+Use Connections → UNRIFT to download the actual host-specific plugins. See [UNRIFT private plugin distribution](UNRIFT_PLUGINS.md) for installation, OAuth, and the separately enrolled Agent AI packages. Manual MCP/API configuration remains available.
+
+## Host Compatibility Matrix
 
 | Host | Category | Integration Method | Status |
 | --- | --- | --- | --- |

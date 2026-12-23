@@ -1,0 +1,19 @@
+{
+  "name": "unrift",
+  "version": "1.0.0",
+  "description": "Your AI tools. One shared memory. Connect to UNRIFT for project context, tasks, knowledge, and agent handoffs.",
+  "author": {
+    "name": "UNRIFT",
+    "url": "https://unrift-cloud.vercel.app"
+  },
+  "homepage": "https://unrift-cloud.vercel.app",
+  "repository": "https://github.com/dollan9/unrift-cloud",
+  "keywords": [
+    "workspace",
+    "memory",
+    "knowledge",
+    "tasks",
+    "handoffs"
+  ],
+  "displayName": "UNRIFT"
+}

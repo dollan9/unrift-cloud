@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "unrift": {
+      "type": "streamable-http",
+      "url": "https://unrift-cloud.vercel.app/api/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://unrift-cloud.vercel.app/oauth/authorize",
+            "tokenUrl": "https://unrift-cloud.vercel.app/api/oauth/token",
+            "registrationUrl": "https://unrift-cloud.vercel.app/api/oauth/register",
+            "client": {
+              "mode": "dcr"
+            }
+          }
+        }
+      }
+    }
+  }
+}

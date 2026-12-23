@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "unrift": {
+      "url": "https://unrift-cloud.vercel.app/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${UNRIFT_AGENT_TOKEN}"
+      },
+      "variables": [
+        {
+          "name": "UNRIFT_AGENT_TOKEN",
+          "title": "Scoped agent access token",
+          "description": "The agent's own token from its owner-approved invitation enrollment. Never use your personal account credentials.",
+          "link": "https://unrift-cloud.vercel.app/agents"
+        }
+      ]
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { assertOwner } from "@/lib/workspace/security";
 import { originGuard } from "@/lib/api/respond";
 import { connectionToPrincipal, getConnectionsStore } from "@/lib/connections/store";
 import { handleMcpRpc } from "@/lib/mcp/server";
@@ -12,7 +13,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
   const blocked = originGuard(request);
   if (blocked) return blocked;
   try {
-    await resolvePrincipal();
+    assertOwner(await resolvePrincipal());
     const { id } = await ctx.params;
     const store = getConnectionsStore();
     const safe = await store.getConnection(id);

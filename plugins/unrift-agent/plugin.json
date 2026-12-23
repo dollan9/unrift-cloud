@@ -1,0 +1,43 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "unrift-agent",
+  "version": "1.0.0",
+  "description": "Individually enrolled UNRIFT autonomous agents with scoped access.",
+  "author": {
+    "name": "UNRIFT",
+    "url": "https://unrift-cloud.vercel.app"
+  },
+  "homepage": "https://unrift-cloud.vercel.app",
+  "repository": "https://github.com/dollan9/unrift-cloud",
+  "keywords": [
+    "workspace",
+    "memory",
+    "knowledge",
+    "tasks",
+    "handoffs"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "UNRIFT Agent",
+        "shortDescription": "Connect your autonomous agent identity.",
+        "longDescription": "Your AI tools. One shared memory. Connect to UNRIFT for project context, tasks, knowledge, and agent handoffs.",
+        "developerName": "UNRIFT",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "websiteURL": "https://unrift-cloud.vercel.app",
+        "defaultPrompt": [
+          "Resume my current project using the latest UNRIFT handoff.",
+          "Find relevant project rules and verified knowledge before starting work.",
+          "Show my open tasks and prepare a continuation checkpoint."
+        ],
+        "brandColor": "#14171D",
+        "composerIcon": "./assets/logo.png",
+        "logo": "./assets/logo.png"
+      }
+    }
+  }
+}
