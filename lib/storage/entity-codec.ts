@@ -168,7 +168,7 @@ export function normalizeIncomingEntity(
       priority: (["urgent", "high", "medium", "low", "none"].includes(asString(raw.priority)) ? raw.priority : "medium") as Project["priority"],
       owner: asString(raw.owner, "Owner"),
       assignedAssistantIds: asStringArray(raw.assignedAssistantIds ?? raw.assigned_assistant_ids),
-      tags: asStringArray(raw.tags),
+      tags: asStringArray(raw.tags ?? raw.tags_json),
       rules: asStringArray(raw.rules),
       preferences: asStringArray(raw.preferences),
       repoRefs: Array.isArray(raw.repoRefs)
@@ -252,7 +252,7 @@ export function normalizeIncomingEntity(
       title,
       slug: asString(raw.slug) || slugify(title),
       content,
-      tags: asStringArray(raw.tags),
+      tags: asStringArray(raw.tags ?? raw.tags_json),
       backlinks: Array.isArray(raw.backlinks) && raw.backlinks.length ? asStringArray(raw.backlinks) : extractBacklinkTargets(content),
       source: asString(raw.source || raw.path, "desktop"),
       confidence: typeof raw.confidence === "number" ? raw.confidence : 0.85,
@@ -267,7 +267,7 @@ export function normalizeIncomingEntity(
     payload = d as unknown as Record<string, unknown>;
   } else if (isIntelligenceEntityType(canonicalType)) {
     const content = redactSecrets(
-      asString(raw.content || raw.body || raw.rule_text || raw.description || raw.rationale || raw.summary || raw.value),
+      asString(raw.content || raw.body || raw.body_md || raw.rule_text || raw.guidance || raw.decision || raw.description || raw.rationale || raw.summary || raw.value),
     );
     const title = asString(
       raw.title || raw.name || raw.key || raw.error_type || raw.pattern || content.slice(0, 80),
@@ -282,26 +282,32 @@ export function normalizeIncomingEntity(
       title,
       content,
       summary,
-      tags: asStringArray(raw.tags),
+      tags: asStringArray(raw.tags ?? raw.tags_json),
       precedence: canonicalType === "rule"
         ? ((["strict", "contextual", "advisory"].includes(asString(raw.precedence ?? raw.enforcement))
             ? (raw.precedence ?? raw.enforcement)
             : "contextual") as IntelligenceItem["precedence"])
         : null,
-      provenance: asString(raw.provenance || raw.source || raw.author, "synced"),
+      provenance: asString(raw.provenance || raw.source || raw.source_type || raw.author || raw.created_by, "synced"),
       confidence: typeof raw.confidence === "number" ? raw.confidence : 0.85,
       verification: normalizeVerification(raw.verification ?? raw.status),
       supersedesId: asNullableString(raw.supersedesId ?? raw.supersedes_id),
       supersededById: asNullableString(raw.supersededById ?? raw.superseded_by_id),
       errorSignature: asNullableString(raw.errorSignature ?? raw.error_signature ?? raw.error_type),
       rootCause: asNullableString(raw.rootCause ?? raw.root_cause),
-      preventionFix: asNullableString(raw.preventionFix ?? raw.prevention_fix ?? raw.resolution ?? raw.verified_fix),
+      preventionFix: asNullableString(raw.preventionFix ?? raw.prevention_fix ?? raw.prevention_rule ?? raw.guidance ?? raw.resolution ?? raw.verified_fix),
       version,
       createdAt,
       updatedAt,
     };
     payload = item as unknown as Record<string, unknown>;
   } else if (canonicalType === "handoff") {
+    // Desktop handoff context is structured JSON. Map only known collaboration fields.
+    let context: Record<string,unknown> = {};
+    if (typeof raw.context_json === "string") {
+      try { const parsed = JSON.parse(raw.context_json); if (parsed && !Array.isArray(parsed) && typeof parsed === "object") context=parsed; } catch { /* optional context */ }
+    }
+    raw = {...context,...raw};
     const h: Handoff = {
       id: entityId,
       version,
@@ -418,6 +424,14 @@ export function normalizeIncomingEntity(
       createdAt,
     };
     payload = art as unknown as Record<string, unknown>;
+  } else if (canonicalType === "graph_node" || canonicalType === "graph_edge") {
+    const keys = canonicalType === "graph_node" ? ["entityType","entityRefId","label","summary","createdAt"] : ["sourceId","targetId","relationType","weight"];
+    payload = {id:entityId,projectId,updatedAt};
+    for (const key of keys) {
+      const value=raw[key];
+      if (typeof value === "string") payload[key]=redactSecrets(value);
+      else if (key === "weight" && typeof value === "number") payload[key]=value;
+    }
   } else if (canonicalType === "milestone") {
     const m: Milestone = {
       id: entityId,

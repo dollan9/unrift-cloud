@@ -1,0 +1,337 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { AgentInvitationsStore } from "@/lib/agents/invitations";
+import { ConnectionsStore, resetConnectionsStoreForTests } from "@/lib/connections/store";
+import { closePgPoolForTests, pgHealthCheck, pgWorkspaceTransaction, pgQuery } from "@/lib/storage/pg";
+import { resetWorkspaceStoreForTests } from "@/lib/workspace";
+import { WorkspaceStore } from "@/lib/workspace/store";
+import { GATEWAY_CAPABILITIES } from "@/lib/workspace/gateway";
+import type { Handoff, IntelligenceItem, KnowledgeDoc, Project, ProjectContextBundle, ProjectDiscoveryMatch, ProjectChangesSince, Task } from "@/lib/workspace/types";
+import { POST as execute } from "@/app/api/gateway/execute/route";
+import { POST as mcp } from "@/app/api/mcp/route";
+import { POST as enroll } from "@/app/api/agents/enroll/route";
+import { GET as pull, POST as push } from "@/app/api/cloud-sync/route";
+import { pgCommitEntityTx } from "@/lib/storage/pg-sync-repo";
+
+// This integration fixture intentionally requires a dedicated, local, disposable test database.
+// It never connects to a configured production database.
+const enabled = process.env.UNRIFT_RECOVERY_PG_TEST === "1";
+if (enabled) {
+  const dsn = new URL(process.env.DATABASE_URL ?? "");
+  if (!["127.0.0.1", "localhost"].includes(dsn.hostname) || dsn.pathname !== "/unrift_recovery_test") {
+    throw new Error("Recovery fixture requires the disposable loopback unrift_recovery_test database.");
+  }
+}
+const suite = enabled ? describe : describe.skip;
+const base = "https://unrift-test.invalid";
+
+function request(path: string, data: unknown, accessToken?: string) {
+  return new Request(base + path, { method: "POST", headers: {
+    "Content-Type": "application/json", host: "unrift-test.invalid",
+    ...(accessToken ? { Authorization: "Bearer " + accessToken } : {}),
+  }, body: JSON.stringify(data) });
+}
+
+async function rest<T>(accessToken: string, op: string, args: Record<string, unknown> = {}, status = 200): Promise<T> {
+  const res = await execute(request("/api/gateway/execute", { op, args }, accessToken));
+  const body = await res.json();
+  expect(res.status, `${op}: ${body.error ?? ""}`).toBe(status);
+  expect(body.ok).toBe(status === 200);
+  return body.result as T;
+}
+
+async function rpc<T>(accessToken: string, name: string, args: Record<string, unknown>): Promise<T> {
+  const res = await mcp(request("/api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: {name, arguments: args} }, accessToken));
+  const body = await res.json();
+  expect(res.status).toBe(200);
+  expect(body.error ?? body.result?.isError, name).toBeFalsy();
+  return body.result.structuredContent as T;
+}
+
+async function onboard(platformId: string, name: string) {
+  const invitations = new AgentInvitationsStore();
+  const invite = await invitations.createInvitation({platformId, permissionProfile:"full_workspace",baseUrl:base});
+  const response = await enroll(request("/api/agents/enroll", {inviteCode:invite.inviteCode,name,role:"Synthetic collaborator"}));
+  expect(response.status).toBe(201);
+  const grant = await response.json();
+  expect(grant.accessToken).toMatch(/^uc_/);
+  const identity = await rest<{identity:{id:string,scopes:string[]}}>(grant.accessToken,"agent.self");
+  expect(identity.identity.id).toMatch(/^agt_/);
+  expect(GATEWAY_CAPABILITIES.every(cap=>identity.identity.scopes.includes(cap.scope))).toBe(true);
+  return { token:grant.accessToken as string, agentId:identity.identity.id };
+}
+
+suite("UNRIFT cross-provider canonical project workflow (isolated PostgreSQL)", () => {
+  afterAll(async ()=> {
+    resetConnectionsStoreForTests();
+    resetWorkspaceStoreForTests();
+    await closePgPoolForTests();
+  });
+
+  it("backfills legacy canonical rows missing corresponding feed entries exactly once", async () => {
+    const health = await pgHealthCheck();
+    expect(health.appliedMigrations).toContain("008_recovery_history_baseline");
+    const id = "fixture_legacy_channel_"+randomBytes(5).toString("hex");
+    const protectedId="fixture_protected_settings_"+randomBytes(5).toString("hex");
+    await pgWorkspaceTransaction(async client=>{
+      await client.query(
+        `INSERT INTO workspace_entities(workspace_id,entity_type,entity_id,version,deleted,payload,search_text)
+          VALUES ('ws_default','channel',$1,1,FALSE,jsonb_build_object('id',$1::text,'name','legacy fixture'),'legacy fixture'),
+                 ('ws_default','owner_settings',$2,1,FALSE,jsonb_build_object('id',$2::text,'synthetic',TRUE),'')`,
+        [id,protectedId]
+      );
+      const migration=readFileSync("migrations/008_recovery_history_baseline.sql","utf8");
+      await client.query(migration);
+      await client.query(migration);
+    });
+    const feed=await pgQuery<{entity_id:string,device_id:string,version:number}>("SELECT entity_id,device_id,version FROM sync_changes WHERE entity_id IN ($1,$2)",[id,protectedId]);
+    expect(feed.rows).toEqual([{entity_id:id,device_id:"cloud-recovery-baseline",version:1}]);
+  });
+
+  it("shares one live project across REST autonomous agents, coding MCP, web OAuth and fresh server instance", async () => {
+    expect((await pgHealthCheck()).ok).toBe(true);
+    const conns = new ConnectionsStore({mode:"postgres",filePath:null});
+    resetConnectionsStoreForTests(conns);
+    resetWorkspaceStoreForTests(new WorkspaceStore({mode:"postgres",filePath:null}));
+    const coordinator = await onboard("chatgpt-dots","Fixture coordinator Dot");
+    const worker = await onboard("gemini-agent","Fixture autonomous worker");
+    expect(worker.agentId).not.toBe(coordinator.agentId);
+    const coding = await conns.createConnection({name:"Fixture coding MCP",category:"desktop",hostId:"antigravity",method:"remote-mcp",profile:"full_workspace"});
+
+    // Actual public-client PKCE exchange for a synthetic browser connector. Owner approval is
+    // represented by the persisted profile grant and OAuth code; no real browser/login is used.
+    const client = await conns.registerOAuthClient({clientName:"Fixture Claude Web",redirectUris:[base+"/callback"]});
+    const web = await conns.createConnection({name:"Fixture Claude Web",category:"web",hostId:"claude-web",method:"oauth",profile:"full_workspace"});
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const code = await conns.createOAuthCode({clientId:client.clientId,connectionId:web.connection.id,redirectUri:base+"/callback",codeChallenge:challenge,scopes:web.connection.scopes});
+    const webGrant = await conns.exchangeOAuthCode({code,clientId:client.clientId,redirectUri:base+"/callback",codeVerifier:verifier});
+    expect(webGrant.connection.id).not.toBe(coding.connection.id);
+
+    // Coordinator creates exactly one project through authenticated REST.
+    const marker = randomBytes(6).toString("hex");
+    const name = `Synthetic Sky Workshop ${marker}`;
+    const project = await rest<Project>(coordinator.token,"project.create",{
+      name,objective:"Create a lightweight cooperative fictional game",requirements:["Stable frame pacing","Readable controls","No fabricated evidence"],specifications:"Use reproducible tests."
+    });
+    const projectId = project.id;
+
+    // Coding AI and browser AI immediately discover the same ID, not duplicate projects.
+    const discovery = await rpc<{matches:ProjectDiscoveryMatch[],recommendedProjectId:string|null}>(coding.accessToken,"unrift_discover_project",{query:name});
+    expect(discovery.matches.some(m=>m.project.id===projectId)).toBe(true);
+    expect(discovery.recommendedProjectId).toBe(projectId);
+    const webProject = await rest<Project>(webGrant.accessToken,"project.get",{projectId});
+    expect(webProject.requirements).toEqual(project.requirements);
+
+    const brief = await rest<KnowledgeDoc>(webGrant.accessToken,"doc.create",{projectId,scope:"project",title:"Fixture game design",content:"# Core loop\nRepair a floating workshop with teammates.",tags:["synthetic"]});
+    const memory = await rest<IntelligenceItem>(webGrant.accessToken,"knowledge.contribute",{projectId,scope:"project",kind:"memory",title:"Fixture performance decision",content:"Prefer predictable lightweight rendering."});
+    expect(memory.verification).toBe("unverified");
+
+    const task = await rpc<Task>(coding.accessToken,"unrift_execute",{op:"task.create",args:{projectId,title:"Validate movement prototype",acceptanceCriteria:["Record passing synthetic tests"]}});
+    const claimed = await rpc<Task>(coding.accessToken,"unrift_execute",{op:"task.claim",args:{taskId:task.id}});
+    expect(claimed.claim?.assistantId).toBe(coding.connection.assistantId);
+    await rest(worker.token,"task.claim",{taskId:task.id},409);
+    await rest(worker.token,"task.claim",{taskId:task.id,assistantId:coding.connection.assistantId,assistantName:"Spoof attempt"},403);
+    await rest(worker.token,"task.update",{taskId:task.id,description:"Unauthorized edit to active claim"},409);
+    await rest(worker.token,"task.heartbeat",{taskId:task.id,leaseToken:claimed.claim?.leaseToken},409);
+    await rest(worker.token,"task.release",{taskId:task.id},403);
+
+    await rest(worker.token,"task.update",{taskId:task.id,expectedVersion:task.version,status:"done"},409);
+
+    // Passing evidence is required before completion; completing agent uses current version/lease.
+    await rest(coding.accessToken,"task.update",{taskId:task.id,leaseToken:claimed.claim?.leaseToken,expectedVersion:claimed.version,status:"done"},422);
+    await rpc(coding.accessToken,"unrift_execute",{op:"task.evidence",args:{taskId:task.id,summary:"Synthetic movement test passed",commands:["fixture test"],passed:true}});
+    const updated = await rest<Task>(coding.accessToken,"task.get",{taskId:task.id});
+    const done = await rpc<Task>(coding.accessToken,"unrift_execute",{op:"task.update",args:{taskId:task.id,expectedVersion:updated.version,leaseToken:claimed.claim?.leaseToken,status:"done"}});
+    expect(done.status).toBe("done");
+
+    const nextTask = await rest<Task>(coordinator.token,"task.create",{projectId,title:"Continue terrain prototype"});
+    await rest(coordinator.token,"agent.task.delegate",{taskId:nextTask.id,targetAgentId:worker.agentId,note:"Continue the same project and read the design."});
+    const checkpoint = await rest<{id:string}>(coding.accessToken,"checkpoint.create",{projectId,label:"Movement complete",summary:"Verified prototype and next work queued",verificationPassed:true});
+    const handoff = await rest<Handoff>(coordinator.token,"handoff.create",{projectId,taskId:nextTask.id,targetAssistant:worker.agentId,currentState:"Movement verified; terrain next",nextSteps:["Inspect shared design","Claim terrain task"],knowledgeRefs:[memory.id],checkpointId:checkpoint.id});
+
+    // New server instance, same PostgreSQL records and independently minted credential.
+    resetWorkspaceStoreForTests(new WorkspaceStore({mode:"postgres",filePath:null}));
+    resetConnectionsStoreForTests(new ConnectionsStore({mode:"postgres",filePath:null}));
+    const workerSelf = await rest<{identity:{id:string},assignedTasks:Task[],messages:{taskId:string}[],pendingHandoffs:Handoff[]}>(worker.token,"agent.self");
+    expect(workerSelf.identity.id).toBe(worker.agentId);
+    expect(workerSelf.assignedTasks.some(t=>t.id===nextTask.id)).toBe(true);
+    expect(workerSelf.messages.some(m=>m.taskId===nextTask.id)).toBe(true);
+    expect(workerSelf.pendingHandoffs.some(h=>h.id===handoff.id)).toBe(true);
+
+    const context = await rpc<ProjectContextBundle>(coding.accessToken,"unrift_bootstrap",{projectId});
+    expect(context.project.id).toBe(projectId);
+    expect(context.completedWork.some(t=>t.id===task.id)).toBe(true);
+    expect(context.remainingWork.some(t=>t.id===nextTask.id)).toBe(true);
+    expect(context.latestCheckpoint?.id).toBe(checkpoint.id);
+    expect(context.latestHandoff?.id).toBe(handoff.id);
+    expect(context.knowledge.some(k=>k.id===brief.id || k.id===memory.id)).toBe(true);
+    const delta = await rest<ProjectChangesSince>(worker.token,"project.changes_since",{projectId,sinceSeq:0});
+    expect(delta.changeCount).toBeGreaterThan(5);
+
+    // Separate restricted profile cannot see the workspace's project or write to it.
+    const denied = await conns.createConnection({name:"Fixture restricted read-only",category:"web",hostId:"custom",method:"api",profile:"readonly",allowedProjectIds:[]});
+    await rest(denied.accessToken,"project.get",{projectId},403);
+    await rest(denied.accessToken,"project.create",{name:"Unauthorized"},403);
+    const list = await rest<Project[]>(coordinator.token,"project.list");
+    expect(list.filter(p=>p.name===name)).toHaveLength(1);
+    // No browser session or desktop process was needed for any of the canonical work.
+  });
+  it("preserves Cloud data on stale/unversioned writes and restores every page in order", async () => {
+    const conns = new ConnectionsStore({mode:"postgres",filePath:null});
+    resetConnectionsStoreForTests(conns);
+    resetWorkspaceStoreForTests(new WorkspaceStore({mode:"postgres",filePath:null}));
+    const desktop = await conns.createConnection({name:"Fixture recovery desktop",category:"desktop",hostId:"unrift-desktop",method:"oauth",profile:"full_workspace"});
+    const other = await conns.createConnection({name:"Fixture second writer",category:"web",hostId:"claude-web",method:"oauth",profile:"full_workspace"});
+    const grant = desktop.accessToken;
+    const project = await rest<Project>(grant,"project.create",{name:"Fixture CAS and pagination "+randomBytes(4).toString("hex"),objective:"Preserve Cloud context",requirements:["Do not lose requirements"],specifications:"Complete test evidence"});
+    const projectId = project.id;
+    async function upload(token:string, changes:Record<string,unknown>[], expectedStatus=200) {
+      const res = await push(request("/api/cloud-sync",{deviceId:"synthetic-recovery",protocolVersion:3,changes},token));
+      const data = await res.json();
+      expect(res.status,data.error).toBe(expectedStatus);
+      return data;
+    }
+    const invalid = await upload(grant,[{entityType:"project",entityId:projectId,projectId,op:"upsert",baseVersion:0,payload:{id:projectId,name:"Rejected blind overwrite"}}]);
+    expect(invalid.accepted).toBe(0);
+    expect(invalid.conflicts).toHaveLength(1);
+    expect((await rest<Project>(other.accessToken,"project.get",{projectId})).name).toBe(project.name);
+    const valid = await upload(grant,[{entityType:"project",entityId:projectId,projectId,op:"upsert",baseVersion:project.version,payload:{id:projectId,name:"Renamed from authorized desktop"}}]);
+    expect(valid.accepted).toBe(1);
+    const canonical = await rest<Project>(other.accessToken,"project.get",{projectId});
+    expect(canonical.requirements).toEqual(project.requirements);
+    expect(canonical.specifications).toBe(project.specifications);
+    expect(canonical.name).toBe("Renamed from authorized desktop");
+
+    // Two writers holding the same version cannot both replace it.
+    const writes = await Promise.all([
+      upload(grant,[{entityType:"project",entityId:projectId,projectId,baseVersion:canonical.version,payload:{id:projectId,name:"Writer A"}}]),
+      upload(other.accessToken,[{entityType:"project",entityId:projectId,projectId,baseVersion:canonical.version,payload:{id:projectId,name:"Writer B"}}]),
+    ]);
+    expect(writes.reduce((n,x)=>n+x.accepted,0)).toBe(1);
+    expect(writes.reduce((n,x)=>n+x.conflicts.length,0)).toBe(1);
+
+    // Semantic graph relations are retained, but UI coordinates and credential fields are not.
+    const prefix = "fixture_" + randomBytes(5).toString("hex");
+    const graph = await upload(grant,[
+      {entityType:"graph_node",entityId:prefix+"_node",projectId,baseVersion:0,payload:{entityType:"project",entityRefId:projectId,label:"Project relationship",x:101,y:202,metadata:{secret:"not-an-actual-secret",layout:"unwanted"}}},
+      {entityType:"graph_edge",entityId:prefix+"_edge",projectId,baseVersion:0,payload:{sourceId:prefix+"_node",targetId:prefix+"_node",relationType:"related",weight:1,layout:{x:1,y:2}}}
+    ]);
+    expect(graph.accepted).toBe(2);
+
+    const data = Array.from({length:603},(_,i)=>({entityType:"memory",entityId:`${prefix}_memory_${i}`,projectId,baseVersion:0,clientMutationId:`${prefix}_mutation_${i}`,payload:{title:`Synthetic record ${i}`,content:"Verified fixture record",projectId}}));
+    expect((await upload(grant,data)).accepted).toBe(603);
+    const replay = await upload(grant,data);
+    expect(replay.accepted).toBe(0);
+    expect(replay.skippedDuplicate).toBe(603);
+
+    // New installation: paging advances only to the last received sequence and must not jump to head.
+    let cursor = 0;
+    const seen = new Set<string>();
+    let pages = 0;
+    let semanticNode:any = null;
+    let semanticEdge:any = null;
+    while (true) {
+      const response = await pull(new Request(`${base}/api/cloud-sync?since=${cursor}&limit=200`,{headers:{Authorization:"Bearer "+other.accessToken}}));
+      expect(response.status).toBe(200);
+      const sync = (await response.json()).sync;
+      pages++;
+      if (sync.changes.length) {
+        expect(sync.changes[0].seq).toBeGreaterThan(cursor);
+        for (const change of sync.changes) {
+          expect(change.seq).toBeGreaterThan(cursor);
+          cursor = change.seq;
+          if(change.entityId.startsWith(prefix+"_memory_")) seen.add(change.entityId);
+          if(change.entityId===prefix+"_node") semanticNode=change.payload;
+          if(change.entityId===prefix+"_edge") semanticEdge=change.payload;
+        }
+        expect(sync.nextSeq).toBe(cursor);
+      }
+      if (!sync.hasMore) {expect(cursor).toBe(sync.currentSeq);break;}
+      expect(pages).toBeLessThan(20);
+    }
+    expect(pages).toBeGreaterThanOrEqual(3);
+    expect(seen.size).toBe(603);
+    const projectSeen=new Set<string>();
+    let projectCursor=0;
+    for(let page=0;page<20;page++) {
+      const delta=await rest<ProjectChangesSince>(other.accessToken,"project.changes_since",{projectId,sinceSeq:projectCursor});
+      for(const item of delta.changes) if(item.entityId.startsWith(prefix+"_memory_")) projectSeen.add(item.entityId);
+      expect(delta.nextSeq).toBeGreaterThanOrEqual(projectCursor);
+      projectCursor=delta.nextSeq;
+      if(!delta.hasMore) break;
+    }
+    expect(projectSeen.size).toBe(603);
+    // Full snapshots must not be capped at the UI's 500-row display limit.
+    const snapshot = await new WorkspaceStore({mode:"postgres",filePath:null}).exportSnapshot();
+    expect(WorkspaceStore.verifySnapshot(snapshot)).toBe(true);
+    expect(snapshot.data.intelligence.filter(x=>x.id.startsWith(prefix+"_memory_"))).toHaveLength(603);
+    expect(new Set(snapshot.data.syncChanges.filter(x=>x.entityId.startsWith(prefix+"_memory_")).map(x=>x.entityId)).size).toBe(603);
+    expect(snapshot.data.syncChanges.some(x=>x.entityId===prefix+"_edge")).toBe(true);
+    const dir=mkdtempSync(join(tmpdir(),"unrift-isolated-snapshot-"));
+    try {
+      const file=join(dir,"fresh.json");
+      await WorkspaceStore.restoreToIsolated(snapshot,file);
+      const restored = await new WorkspaceStore({mode:"file",filePath:file}).exportSnapshot();
+      expect(restored.data.intelligence.filter(x=>x.id.startsWith(prefix+"_memory_"))).toHaveLength(603);
+      const existing=join(dir,"existing.json");
+      writeFileSync(existing,"do-not-overwrite",{mode:0o600});
+      await expect(WorkspaceStore.restoreToIsolated(snapshot,existing)).rejects.toMatchObject({code:"EEXIST"});
+      expect(readFileSync(existing,"utf8")).toBe("do-not-overwrite");
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+
+    expect(semanticNode?.entityRefId).toBe(projectId);
+    expect(semanticNode).not.toHaveProperty("metadata");
+    expect(semanticNode).not.toHaveProperty("x");
+    expect(semanticEdge?.relationType).toBe("related");
+    expect(semanticEdge).not.toHaveProperty("layout");
+
+    // Project scopes cannot be bypassed by the raw desktop sync endpoint or gateway operation.
+    const restricted=await conns.createConnection({name:"Fixture project-restricted",category:"agent",hostId:"custom-agent",method:"api",profile:"full_workspace",allowedProjectIds:[projectId]});
+    const forbiddenPull=await pull(new Request(base+"/api/cloud-sync?since=0",{headers:{Authorization:"Bearer "+restricted.accessToken}}));
+    expect(forbiddenPull.status).toBe(403);
+    await upload(restricted.accessToken,[{entityType:"memory",entityId:"fixture-unauthorized",projectId,baseVersion:0,payload:{title:"blocked"}}],403);
+    await rest(restricted.accessToken,"sync.pull",{sinceSeq:0},403);
+    expect((await rest<Project>(restricted.accessToken,"project.get",{projectId})).id).toBe(projectId);
+  });
+
+  it("serializes workspace writers before allocating the feed sequence", async () => {
+    const seqBefore=(await new WorkspaceStore({mode:"postgres",filePath:null}).getSyncState(0,{headOnly:true})).currentSeq;
+    const marker=randomBytes(6).toString("hex");
+    let entered!:()=>void;
+    let release!:()=>void;
+    const ready=new Promise<void>(r=>entered=r);
+    const hold=new Promise<void>(r=>release=r);
+    let secondEntered=false;
+    const first=pgWorkspaceTransaction(async client=>{
+      const row=await pgCommitEntityTx(client,{entityType:"memory",entityId:"fixture_first_"+marker,projectId:null,op:"upsert",version:1,payload:{id:"fixture_first_"+marker,title:"Synthetic transaction A",content:"First transaction"}});
+      entered();
+      await hold;
+      return row.seq;
+    });
+    try {
+      await ready;
+      const second=pgWorkspaceTransaction(async client=>{
+        secondEntered=true;
+        const row=await pgCommitEntityTx(client,{entityType:"memory",entityId:"fixture_second_"+marker,projectId:null,op:"upsert",version:1,payload:{id:"fixture_second_"+marker,title:"Synthetic transaction B",content:"Second transaction"}});
+        return row.seq;
+      });
+      // Read the committed feed while the first write is uncommitted. The second writer
+      // must not be able to allocate and commit a higher sequence ahead of the first.
+      await new Promise(r=>setTimeout(r,25));
+      expect(secondEntered).toBe(false);
+      const head=(await new WorkspaceStore({mode:"postgres",filePath:null}).getSyncState(0,{headOnly:true})).currentSeq;
+      expect(head).toBe(seqBefore);
+      release();
+      const [a,b]=await Promise.all([first,second]);
+      expect(a).toBeLessThan(b);
+      const changes=(await new WorkspaceStore({mode:"postgres",filePath:null}).getSyncState(seqBefore,{limit:200})).changes;
+      expect(changes.map(c=>c.seq)).toContain(a);
+      expect(changes.map(c=>c.seq)).toContain(b);
+    } finally { release(); await first; }
+  });
+
+});

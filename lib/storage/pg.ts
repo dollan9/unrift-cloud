@@ -169,6 +169,16 @@ export async function pgTransaction<T>(fn: (client: PoolClient) => Promise<T>): 
   }
 }
 
+/** Acquire the workspace lock before any entity locks or sequence allocation.
+ * A BIGSERIAL alone orders starts, not commits: readers could miss a late commit. */
+export function pgWorkspaceTransaction<T>(fn: (client: PoolClient) => Promise<T>, workspaceId = "ws_default"): Promise<T> {
+  return pgTransaction(async client => {
+    const row = await client.query("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE", [workspaceId]);
+    if (!row.rowCount) throw new WorkspaceError("NOT_FOUND","Workspace not found",404);
+    return fn(client);
+  });
+}
+
 export async function pgHealthCheck(): Promise<{
   ok: boolean;
   latencyMs: number;

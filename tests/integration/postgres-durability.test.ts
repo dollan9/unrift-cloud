@@ -269,7 +269,7 @@ describePg("PostgreSQL 17 Multi-Instance ACID Durability & Sync Certification", 
 
     // Delete tombstone hides record from active queries & emits op="delete" in sync feed
     const delRes = await ws.pushSyncChanges(d1.id, [
-      { entityType: "memory", entityId: "mem_desk_sync_1", op: "delete", baseVersion: 0, payload: { id: "mem_desk_sync_1" } },
+      { entityType: "memory", entityId: "mem_desk_sync_1", op: "delete", baseVersion: 1, payload: { id: "mem_desk_sync_1" } },
     ]);
     expect(delRes.accepted).toBe(1);
     expect((await ws.listIntelligence({ projectId: "prj_desk_sync_1" })).some((i) => i.id === "mem_desk_sync_1")).toBe(false);

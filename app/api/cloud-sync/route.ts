@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const started = Date.now();
   try {
-    const { connection } = await authenticateMachineRequest(request);
+    const { connection, principal } = await authenticateMachineRequest(request);
     const url = new URL(request.url);
     const sinceRaw = Number(url.searchParams.get("since") || 0);
     const since = Number.isFinite(sinceRaw) ? Math.max(0, sinceRaw) : 0;
@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     const wsStore = getWorkspaceStore();
 
     const [sync, counts] = await Promise.all([
-      wsStore.getSyncState(since, { headOnly, limit }),
+      wsStore.getSyncState(since, { headOnly, limit }, principal),
       headOnly
         ? Promise.resolve(null)
         : wsStore.mode === "postgres"

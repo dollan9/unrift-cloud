@@ -487,7 +487,7 @@ export async function gatewayExecute(
     case "analytics.get":
       return store.getAnalytics(principal);
     case "sync.pull":
-      return store.getSyncState(typeof args.sinceSeq === "number" ? args.sinceSeq : 0);
+      return store.getSyncState(typeof args.sinceSeq === "number" ? args.sinceSeq : 0, {limit:200}, principal);
     case "sync.push":
       return store.pushSyncChanges(str("deviceId") || principal.id, Array.isArray(args.changes) ? (args.changes as never) : [], principal);
     case "audit.list":

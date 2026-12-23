@@ -1,13 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { pgQuery, pgTransaction } from "./pg";
+import { pgQuery, pgWorkspaceTransaction as pgTransaction } from "./pg";
 import {
   canonicalEntityType,
   extractSearchText,
   INTELLIGENCE_ENTITY_TYPES,
   normalizeIncomingEntity,
 } from "./entity-codec";
-import { redactSecrets } from "@/lib/workspace/security";
+import { assertScope, redactSecrets } from "@/lib/workspace/security";
 import type {
   AuditEntry,
   DesktopDeviceRecord,
@@ -533,7 +533,12 @@ export async function pgResolveConflict(
     const row = res.rows[0];
     if (!row) throw new WorkspaceError("NOT_FOUND", `Conflict not found: ${id}`, 404);
 
+    if (row.resolved) throw new WorkspaceError("CONFLICT","This conflict is already resolved.",409);
+    if (resolution === "merged") throw new WorkspaceError("VALIDATION","Save the explicit merged entity using its current version first.",400);
     if (resolution === "accept_client" && row.client_payload) {
+      const current = await pgGetEntityById(row.entity_type,row.entity_id,{workspaceId,client,forUpdate:true,includeDeleted:true});
+      if (current?.version !== row.server_version) throw new WorkspaceError("VERSION_CONFLICT","The server record changed again; review its current version first.",409);
+      if (row.client_payload.deletedAt) throw new WorkspaceError("VALIDATION","Submit a confirmed delete at the current version.",400);
       const normalized = normalizeIncomingEntity(
         row.entity_type,
         row.entity_id,
@@ -569,7 +574,7 @@ export async function pgResolveConflict(
       resolution,
       createdAt: toIso(row.created_at),
     };
-  });
+  }, workspaceId);
 }
 
 export async function pgGetWorkspaceMeta(workspaceId = DEFAULT_WORKSPACE_ID) {
@@ -680,6 +685,7 @@ export async function pgPushSyncChanges(input: {
   workspaceId?: string;
   deviceId: string;
   changes: IncomingSyncChange[];
+  principal?: Principal;
 }): Promise<{
   accepted: number;
   skippedDuplicate: number;
@@ -720,7 +726,7 @@ export async function pgPushSyncChanges(input: {
 
       const entityType = normalized.canonicalType;
       const projectId = normalized.projectId;
-      const payload = normalized.payload;
+      let payload = normalized.payload;
       const contentHash = raw.contentHash || sha256Json(payload);
       const baseVersion =
         typeof raw.baseVersion === "number" && Number.isFinite(raw.baseVersion) ? raw.baseVersion : 0;
@@ -765,7 +771,7 @@ export async function pgPushSyncChanges(input: {
           continue;
         }
         // Real conflict when client edited an older version
-        if (baseVersion > 0 && baseVersion < existing.version) {
+        if (baseVersion !== existing.version) {
           const conflictId = makeId("cnf");
           const at = new Date().toISOString();
           await client.query(
@@ -801,6 +807,29 @@ export async function pgPushSyncChanges(input: {
         }
       }
 
+      if (!existing && baseVersion !== 0) throw new WorkspaceError("VERSION_CONFLICT","The base entity no longer exists.",409);
+      // Lease metadata is server-owned. Desktop updates must never replace a live claim.
+      if (entityType === "task" && (rawPayload.claim || (existing?.payload?.claim && Date.parse(String((existing.payload.claim as Record<string,unknown>).expiresAt)) > Date.now()))) {
+        throw new WorkspaceError("CONFLICT","An active task lease must be updated through the task API.",409);
+      }
+      if (entityType === "rule" && input.principal && existing?.payload.precedence === "strict" && existing.payload.verification !== "unverified") assertScope(input.principal,"rules:activate_hard");
+      if (existing && op !== "delete") {
+        // Existing fields not represented by the native desktop projection (requirements,
+        // associations, evidence, document revisions, etc.) must survive a desktop edit.
+        const combined = {...existing.payload, ...rawPayload};
+        const aliases: Record<string,string> = {project_id:"projectId",updated_at:"updatedAt",created_at:"createdAt",tags_json:"tags",parent_id:"parentId",source_type:"provenance",from_agent_id:"sourceAssistant",to_agent_id:"targetAssistant",prevention_rule:"preventionFix"};
+        for (const [from,to] of Object.entries(aliases)) if (Object.hasOwn(rawPayload,from) && !Object.hasOwn(rawPayload,to)) combined[to]=rawPayload[from];
+        if (entityType === "task") combined.claim = existing.payload.claim ?? null;
+        payload = normalizeIncomingEntity(rawType,entityId,combined,now).payload;
+        if (entityType === "document") {
+          const versions = Array.isArray(existing.payload.versions) ? existing.payload.versions : [];
+          if (payload.content !== existing.payload.content) {
+            const revision = Number(existing.payload.currentVersion ?? 1)+1;
+            payload.currentVersion = revision;
+            payload.versions = [...versions,{version:revision,content:payload.content,summary:"Desktop revision",checksum:createHash("sha256").update(String(payload.content ?? "")).digest("hex"),updatedBy:deviceId,updatedAt:now}];
+          }
+        }
+      }
       const nextVersion = existing ? existing.version + 1 : 1;
       const versionedPayload = op === "delete" ? payload : { ...payload, version: nextVersion };
 
@@ -830,7 +859,7 @@ export async function pgPushSyncChanges(input: {
           deviceId,
           contentHash,
           JSON.stringify(versionedPayload),
-          normalized.searchText,
+          op === "delete" ? "" : extractSearchText(entityType,payload),
         ],
       );
 
@@ -865,7 +894,7 @@ export async function pgPushSyncChanges(input: {
     );
 
     return { accepted, skippedDuplicate, conflicts, currentSeq };
-  });
+  }, wsId);
 }
 
 export async function pgPullSyncChanges(input: {
@@ -911,10 +940,10 @@ export async function pgPullSyncChanges(input: {
       }>(
         `SELECT seq, entity_type, entity_id, project_id, op, version, device_id, payload, created_at
          FROM sync_changes
-         WHERE workspace_id = $1 AND project_id = $2 AND seq > $3
+         WHERE workspace_id = $1 AND project_id = $2 AND seq > $3 AND seq <= $5
          ORDER BY seq ASC
          LIMIT $4`,
-        [wsId, input.projectId, since, limit],
+        [wsId, input.projectId, since, limit, currentSeq],
       )
     : pgQuery<{
         seq: string;
@@ -929,10 +958,10 @@ export async function pgPullSyncChanges(input: {
       }>(
         `SELECT seq, entity_type, entity_id, project_id, op, version, device_id, payload, created_at
          FROM sync_changes
-         WHERE workspace_id = $1 AND seq > $2
+         WHERE workspace_id = $1 AND seq > $2 AND seq <= $4
          ORDER BY seq ASC
          LIMIT $3`,
-        [wsId, since, limit],
+        [wsId, since, limit, currentSeq],
       );
 
   const [changesRes, conflictsRes] = await Promise.all([
@@ -963,6 +992,8 @@ export async function pgPullSyncChanges(input: {
   return {
     schemaVersion: 2,
     currentSeq,
+    nextSeq: changesRes.rows.length ? Number(changesRes.rows[changesRes.rows.length-1]!.seq) : currentSeq,
+    hasMore: changesRes.rows.length >= limit && Number(changesRes.rows[changesRes.rows.length-1]!.seq) < currentSeq,
     changes: changesRes.rows.map((r) => ({
       seq: Number(r.seq),
       entityType: r.entity_type,
@@ -974,7 +1005,7 @@ export async function pgPullSyncChanges(input: {
       payload: r.payload,
       at: toIso(r.created_at),
     })),
-    conflicts: conflictsRes.rows.map((c) => ({
+    conflicts: (input.projectId ? [] : conflictsRes.rows).map((c) => ({
       id: c.id,
       entityType: c.entity_type,
       entityId: c.entity_id,

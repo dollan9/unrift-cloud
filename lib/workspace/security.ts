@@ -79,6 +79,18 @@ export function assertScope(principal: Principal, required: string): void {
   throw new WorkspaceError("FORBIDDEN", `Missing required scope: ${required}`, 403);
 }
 
+/** The raw feed is workspace-wide; project grants must use project.changes_since instead. */
+export function assertWorkspaceSync(principal: Principal, mode: "read" | "write"): void {
+  assertProjectAccess(principal, null);
+  assertScope(principal, `sync:${mode}`);
+  if (mode === "read") {
+    // Bulk restore spans all content families. A custom sync scope alone is not a content grant.
+    for (const scope of ["project:read","task:read","knowledge:read","memory:read","rules:read",
+      "skills:read","databases:read","channels:read","continuity:read","files:read","automations:read","agent:read"])
+      assertScope(principal, scope);
+  }
+}
+
 /** Rejects path traversal attempts on relative/virtual paths. */
 export function sanitizePathOrUrl(input: string): string {
   const trimmed = input.trim();

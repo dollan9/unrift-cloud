@@ -426,6 +426,8 @@ export interface ProjectDiscoveryMatch {
 }
 
 export interface ProjectChangesSince {
+  nextSeq: number;
+  hasMore: boolean;
   projectId: string;
   sinceSeq: number;
   currentSeq: number;
@@ -533,6 +535,7 @@ export interface AuditEntry {
 }
 
 export interface SyncChange {
+  clientMutationId?: string;
   seq: number;
   entityType: string;
   entityId: string;
@@ -718,6 +721,7 @@ export interface DesktopDeviceRecord {
 }
 
 export interface WorkspaceStateData {
+  historyAvailableFrom?: number;
   schemaVersion: number;
   syncSeq: number;
   taskCounters: Record<string, number>;

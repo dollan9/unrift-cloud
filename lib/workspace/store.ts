@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { PoolClient } from "pg";
-import { pgTransaction } from "@/lib/storage/pg";
+import { pgWorkspaceTransaction as pgTransaction, pgTransaction as pgReadTransaction } from "@/lib/storage/pg";
 import {
   DEFAULT_WORKSPACE_ID,
   pgCommitEntityTx,
@@ -71,6 +71,7 @@ import {
   type WorkspaceStateData,
 } from "./types";
 import {
+  assertWorkspaceSync,
   assertProjectAccess,
   assertScope,
   estimateTokens,
@@ -84,13 +85,14 @@ import {
 const DEFAULT_LEASE_MS = 30 * 60 * 1000;
 const MAX_AUDIT_ENTRIES = 5000;
 const MAX_EVENTS = 2000;
-const MAX_SYNC_CHANGES = 5000;
+
 
 export function emptyWorkspaceState(): WorkspaceStateData {
   const now = new Date().toISOString();
   return {
     schemaVersion: WORKSPACE_SCHEMA_VERSION,
     syncSeq: 0,
+    historyAvailableFrom: 0,
     taskCounters: {},
     projects: [],
     milestones: [],
@@ -368,6 +370,7 @@ export class WorkspaceStore {
       automations: Array.isArray(raw.automations) ? raw.automations : [],
       artifacts: Array.isArray(raw.artifacts) ? raw.artifacts : [],
       auditLog: Array.isArray(raw.auditLog) ? raw.auditLog : [],
+      historyAvailableFrom: raw.historyAvailableFrom ?? (raw.syncChanges?.length === 5000 ? Math.max(0,raw.syncChanges[0]!.seq-1) : 0),
       syncChanges: Array.isArray(raw.syncChanges) ? raw.syncChanges : [],
       syncConflicts: Array.isArray(raw.syncConflicts) ? raw.syncConflicts : [],
       events: Array.isArray(raw.events) ? raw.events : [],
@@ -442,9 +445,7 @@ export class WorkspaceStore {
       at,
     };
     this.data.syncChanges.push(change);
-    if (this.data.syncChanges.length > MAX_SYNC_CHANGES) {
-      this.data.syncChanges.splice(0, this.data.syncChanges.length - MAX_SYNC_CHANGES);
-    }
+    // A restore cursor must remain usable after long offline periods.
     this.data.events.unshift({
       id: `evt_${this.data.syncSeq}`,
       type: eventType,
@@ -1019,10 +1020,12 @@ export class WorkspaceStore {
   ): Promise<ProjectChangesSince> {
     const project = await this.getProject(projectId, principal);
     const sync = this.isPg
-      ? await pgPullSyncChanges({ sinceSeq, projectId: project.id, limit: 200 })
+      ? await pgPullSyncChanges({ sinceSeq, projectId: project.id, limit: 201 })
       : await this.getSyncState(sinceSeq);
 
-    const projectChanges = sync.changes.filter((c) => c.projectId === project.id || c.entityId === project.id);
+    const matching = sync.changes.filter(c => c.projectId === project.id || c.entityId === project.id);
+    const projectChanges = matching.slice(0,200);
+    const hasMore = matching.length > 200;
     const summary = {
       tasksChanged: 0,
       docsChanged: 0,
@@ -1058,6 +1061,8 @@ export class WorkspaceStore {
       projectId: project.id,
       sinceSeq,
       currentSeq: sync.currentSeq,
+      nextSeq: hasMore ? items[items.length-1]!.seq : sync.currentSeq,
+      hasMore,
       changeCount: items.length,
       summary,
       changes: items,
@@ -1315,6 +1320,10 @@ export class WorkspaceStore {
     principal: Principal = OWNER_PRINCIPAL,
     opts: { enforceDependencies?: boolean } = {},
   ): Promise<Task> {
+    if (principal.role !== "owner") {
+      if (assistantId !== principal.id) throw new WorkspaceError("FORBIDDEN", "A task can only be claimed under your authenticated identity.",403);
+      assistantName = principal.name;
+    }
     if (this.isPg) {
       const resolved = await this.getTask(taskId, principal);
       try {
@@ -1445,7 +1454,7 @@ export class WorkspaceStore {
         if (!row) throw new WorkspaceError("NOT_FOUND", `Task not found: ${taskId}`, 404);
         const task = structuredClone(row.payload);
         const now = Date.now();
-        if (!task.claim || task.claim.leaseToken !== leaseToken || Date.parse(task.claim.expiresAt) <= now) {
+        if (!task.claim || (principal.role !== "owner" && task.claim.assistantId !== principal.id) || task.claim.leaseToken !== leaseToken || Date.parse(task.claim.expiresAt) <= now) {
           throw new WorkspaceError("CONFLICT", "Task lease is expired or superseded", 409, { code: "STALE_LEASE" });
         }
         task.claim.heartbeatAt = new Date(now).toISOString();
@@ -1466,7 +1475,7 @@ export class WorkspaceStore {
     await this.init();
     const task = await this.getTask(taskId, principal);
     const now = Date.now();
-    if (!task.claim || task.claim.leaseToken !== leaseToken || Date.parse(task.claim.expiresAt) <= now) {
+    if (!task.claim || (principal.role !== "owner" && task.claim.assistantId !== principal.id) || task.claim.leaseToken !== leaseToken || Date.parse(task.claim.expiresAt) <= now) {
       throw new WorkspaceError("CONFLICT", "Task lease is expired or superseded", 409, { code: "STALE_LEASE" });
     }
     task.claim.heartbeatAt = new Date(now).toISOString();
@@ -1484,6 +1493,8 @@ export class WorkspaceStore {
         if (!row) throw new WorkspaceError("NOT_FOUND", `Task not found: ${taskId}`, 404);
         const task = structuredClone(row.payload);
         const at = nowIso();
+        if (task.claim && principal.role !== "owner" && task.claim.assistantId !== principal.id)
+          throw new WorkspaceError("FORBIDDEN","Only the lease holder or owner can release this task.",403);
         task.claim = null;
         task.version += 1;
         task.updatedAt = at;
@@ -1505,7 +1516,9 @@ export class WorkspaceStore {
     await this.init();
     const task = await this.getTask(taskId, principal);
     const at = nowIso();
-    task.claim = null;
+    if (task.claim && principal.role !== "owner" && task.claim.assistantId !== principal.id)
+          throw new WorkspaceError("FORBIDDEN","Only the lease holder or owner can release this task.",403);
+        task.claim = null;
     task.version += 1;
     task.updatedAt = at;
     task.history.push({ at, actorId: principal.id, actorName: principal.name, action: "released", detail: "Claim released" });
@@ -1542,6 +1555,8 @@ export class WorkspaceStore {
   ): Promise<Task> {
     const mutate = async (task: Task, client?: PoolClient): Promise<{ task: Task; changes: string[]; eventType: string }> => {
       const now = Date.now();
+      if (task.claim && Date.parse(task.claim.expiresAt) > now && principal.role !== "owner" && task.claim.assistantId !== principal.id)
+        throw new WorkspaceError("CONFLICT","This task is leased by another assistant.",409);
       if (patch.leaseToken !== undefined) {
         if (!task.claim || task.claim.leaseToken !== patch.leaseToken || Date.parse(task.claim.expiresAt) <= now) {
           throw new WorkspaceError(
@@ -3527,7 +3542,8 @@ export class WorkspaceStore {
   // -------------------------------------------------------------------------
   // Unified Bidirectional Entity Sync (PostgreSQL & File/Memory parity)
   // -------------------------------------------------------------------------
-  async getSyncState(sinceSeq = 0, opts: { headOnly?: boolean; limit?: number } = {}) {
+  async getSyncState(sinceSeq = 0, opts: { headOnly?: boolean; limit?: number } = {}, principal: Principal = OWNER_PRINCIPAL) {
+    assertWorkspaceSync(principal, "read");
     if (this.isPg) {
       return pgPullSyncChanges({ sinceSeq, headOnly: opts.headOnly, limit: opts.limit });
     }
@@ -3541,10 +3557,13 @@ export class WorkspaceStore {
         updatedAt: this.data.updatedAt,
       };
     }
+    if (sinceSeq < (this.data.historyAvailableFrom ?? 0)) throw new WorkspaceError("RECOVERY_HISTORY_GAP", "The requested recovery history is incomplete; restore a verified snapshot first.", 409);
     const changes = this.data.syncChanges.filter((c) => c.seq > sinceSeq);
     return {
       schemaVersion: 2,
       currentSeq: this.data.syncSeq,
+      nextSeq: opts.limit && changes.length > opts.limit ? changes[opts.limit-1]!.seq : this.data.syncSeq,
+      hasMore: Boolean(opts.limit && changes.length > opts.limit),
       changes: opts.limit ? changes.slice(0, opts.limit) : changes,
       conflicts: this.data.syncConflicts,
       updatedAt: this.data.updatedAt,
@@ -3556,8 +3575,22 @@ export class WorkspaceStore {
     changes: IncomingSyncChange[],
     principal: Principal = OWNER_PRINCIPAL,
   ): Promise<{ accepted: number; skippedDuplicate?: number; conflicts: SyncConflict[]; currentSeq: number }> {
+    assertWorkspaceSync(principal, "write");
+    const writable: Record<string,string> = {project:"project:write", task:"task:write",document:"knowledge:write",graph_node:"knowledge:write",graph_edge:"knowledge:write",
+      channel:"channels:write",message:"channels:write",database:"databases:write",handoff:"continuity:write",
+      checkpoint:"continuity:write",artifact:"files:write",skill:"knowledge:write",rule:"rules:propose"};
+    for (const c of changes) {
+      const type = canonicalEntityType(c.entityType, c.payload);
+      const scope = writable[type] || (isIntelligenceEntityType(type) ? "memory:write" : null);
+      if (typeof scope !== "string") throw new WorkspaceError("VALIDATION", "Unsupported raw sync entity type; use its dedicated operation.", 400);
+      assertScope(principal, scope);
+      if (type === "project" && c.op === "delete") assertScope(principal, "project:delete");
+      if (type === "rule" && (c.op === "delete" || ["strict","hard"].includes(String(c.payload?.precedence ?? c.payload?.enforcement)) && c.payload?.verification !== "unverified")) assertScope(principal, "rules:activate_hard");
+      if (!c.entityId || (c.baseVersion !== undefined && (!Number.isSafeInteger(c.baseVersion) || c.baseVersion < 0)))
+        throw new WorkspaceError("VALIDATION","Invalid entity ID or base version.",400);
+    }
     if (this.isPg) {
-      return pgPushSyncChanges({ deviceId, changes });
+      return pgPushSyncChanges({ deviceId, changes, principal });
     }
 
     await this.init();
@@ -3590,10 +3623,17 @@ export class WorkspaceStore {
         conflicts.push(conflict);
       };
 
+      const prior=[...this.data.syncChanges].reverse().find(x=>x.entityId===c.entityId && x.entityType===et);
+      if (c.clientMutationId && this.data.syncChanges.some(x=>x.deviceId===deviceId && x.clientMutationId===c.clientMutationId)) { skippedDuplicate++;continue; }
+      if (prior && baseVersion !== prior.version) { recordConflict(prior.version,et); continue; }
+      const version=(prior?.version ?? 0)+1;
+      if (et === "rule" && prior?.payload && (prior.payload as Record<string,unknown>).precedence === "strict" && (prior.payload as Record<string,unknown>).verification !== "unverified") assertScope(principal, "rules:activate_hard");
+      if (et === "task" && (rawPayload.claim || this.data.tasks.some(t=>t.id===c.entityId && t.claim && Date.parse(t.claim.expiresAt)>Date.now()))) throw new WorkspaceError("CONFLICT","Use the task API for active leases.",409);
+      const before=this.data.syncSeq;
       if (et === "project") {
         const idx = this.data.projects.findIndex((p) => p.id === c.entityId);
         const existing = idx >= 0 ? this.data.projects[idx]! : null;
-        if (existing && baseVersion > 0 && baseVersion < existing.version) {
+        if (existing && baseVersion !== existing.version) {
           recordConflict(existing.version, "project");
           continue;
         }
@@ -3618,7 +3658,7 @@ export class WorkspaceStore {
       } else if (et === "task") {
         const idx = this.data.tasks.findIndex((t) => t.id === c.entityId);
         const existing = idx >= 0 ? this.data.tasks[idx]! : null;
-        if (existing && baseVersion > 0 && baseVersion < existing.version) {
+        if (existing && baseVersion !== existing.version) {
           recordConflict(existing.version, "task");
           continue;
         }
@@ -3639,7 +3679,7 @@ export class WorkspaceStore {
       } else if (et === "document") {
         const idx = this.data.docs.findIndex((d) => d.id === c.entityId);
         const existing = idx >= 0 ? this.data.docs[idx]! : null;
-        if (existing && baseVersion > 0 && baseVersion < existing.currentVersion) {
+        if (existing && baseVersion !== existing.currentVersion) {
           recordConflict(existing.currentVersion, "document");
           continue;
         }
@@ -3657,7 +3697,7 @@ export class WorkspaceStore {
       } else if (isIntelligenceEntityType(et)) {
         const idx = this.data.intelligence.findIndex((i) => i.id === c.entityId);
         const existing = idx >= 0 ? this.data.intelligence[idx]! : null;
-        if (existing && baseVersion > 0 && baseVersion < existing.version) {
+        if (existing && baseVersion !== existing.version) {
           recordConflict(existing.version, et);
           continue;
         }
@@ -3738,8 +3778,17 @@ export class WorkspaceStore {
         }
         this.recordSyncAndEvent("artifact", c.entityId, norm.projectId, op, 1, norm.payload, "artifact.registered", principal.id, deviceId);
         accepted += 1;
+      } else if (et === "graph_node" || et === "graph_edge") {
+        this.recordSyncAndEvent(et,c.entityId,norm.projectId,op,version,norm.payload,"knowledge.updated",principal.id,deviceId);
+        accepted++;
       } else {
-        skippedDuplicate += 1;
+        throw new WorkspaceError("VALIDATION","Unsupported raw sync type.",400);
+      }
+      if (this.data.syncSeq>before) {
+        const last=this.data.syncChanges[this.data.syncChanges.length-1]!;
+        last.version=version;
+        last.deviceId=deviceId;
+        if(c.clientMutationId) last.clientMutationId=c.clientMutationId;
       }
     }
     await this.persist();
@@ -3844,73 +3893,38 @@ export class WorkspaceStore {
   async exportSnapshot(): Promise<SnapshotEnvelope> {
     let copy: WorkspaceStateData;
     if (this.isPg) {
-      const [
-        meta,
-        projects,
-        milestones,
-        tasks,
-        docs,
-        intelligence,
-        databases,
-        channels,
-        messages,
-        checkpoints,
-        handoffs,
-        assistants,
-        approvals,
-        automations,
-        artifacts,
-        auditLog,
-        events,
-        sync,
-      ] = await Promise.all([
-        pgGetWorkspaceMeta(),
-        this.listProjects(OWNER_PRINCIPAL, true),
-        this.listMilestones(undefined, OWNER_PRINCIPAL),
-        this.listTasks({}, OWNER_PRINCIPAL),
-        this.listDocs({}, OWNER_PRINCIPAL),
-        this.listIntelligence({ includeSuperseded: true }, OWNER_PRINCIPAL),
-        this.listDatabases(undefined, OWNER_PRINCIPAL),
-        this.listChannels(OWNER_PRINCIPAL),
-        pgListEntitiesByTypes<ChannelMessage>({ entityTypes: ["message"] }).then((r) => r.map((x) => x.payload)),
-        this.listCheckpoints(undefined, OWNER_PRINCIPAL),
-        this.listHandoffs(undefined, OWNER_PRINCIPAL),
-        this.listAssistants(),
-        this.listApprovals(),
-        this.listAutomations(),
-        this.listArtifacts(undefined, OWNER_PRINCIPAL),
-        this.listAudit(500),
-        this.listEvents(200),
-        pgPullSyncChanges({ sinceSeq: 0, limit: 500 }),
-      ]);
-      copy = {
-        schemaVersion: WORKSPACE_SCHEMA_VERSION,
-        syncSeq: meta.syncSeq,
-        taskCounters: meta.taskCounters,
-        projects,
-        milestones,
-        tasks,
-        docs,
-        intelligence,
-        databases,
-        channels,
-        messages,
-        checkpoints,
-        handoffs,
-        assistants,
-        approvals,
-        automations,
-        artifacts,
-        auditLog,
-        syncChanges: sync.changes,
-        syncConflicts: sync.conflicts,
-        events,
-        savedSearches: meta.savedSearches,
-        updatedAt: meta.updatedAt,
-      };
+      // A single MVCC snapshot, not independently capped UI listings. No credential,
+      // invitation, connection or file-byte tables are queried.
+      copy = await pgReadTransaction(async client => {
+        await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+        const ws = DEFAULT_WORKSPACE_ID;
+        const meta = (await client.query("SELECT sync_seq,task_counters,saved_searches,updated_at FROM workspaces WHERE id=$1",[ws])).rows[0];
+        if (!meta) throw new WorkspaceError("NOT_FOUND","Workspace not found",404);
+        const snapshot=emptyWorkspaceState();
+        const kinds: Record<string,keyof WorkspaceStateData> = {project:"projects",milestone:"milestones",task:"tasks",document:"docs",database:"databases",channel:"channels",message:"messages",checkpoint:"checkpoints",handoff:"handoffs",assistant:"assistants",approval:"approvals",automation:"automations",artifact:"artifacts"};
+        for (const kind of INTELLIGENCE_ENTITY_TYPES) kinds[kind]="intelligence";
+        const allowed=[...Object.keys(kinds),"graph_node","graph_edge","project_link","relationship","action"];
+        const entities=await client.query("SELECT entity_type,payload FROM workspace_entities WHERE workspace_id=$1 AND NOT deleted AND entity_type=ANY($2::text[]) ORDER BY entity_type,entity_id",[ws, Object.keys(kinds)]);
+        for(const key of new Set(Object.values(kinds))) (snapshot[key] as unknown[]).length=0;
+        for(const row of entities.rows) (snapshot[kinds[row.entity_type]!] as unknown[]).push(row.payload);
+        snapshot.syncSeq=Number(meta.sync_seq); snapshot.taskCounters=meta.task_counters; snapshot.savedSearches=meta.saved_searches; snapshot.updatedAt=meta.updated_at.toISOString();
+        // Graph semantics travel in the same journal as tasks and projects, never in a UI layout blob.
+        snapshot.syncChanges=(await client.query("SELECT * FROM sync_changes WHERE workspace_id=$1 AND entity_type=ANY($2::text[]) ORDER BY seq",[ws,allowed])).rows.map(r=>({
+          seq:Number(r.seq),entityType:r.entity_type,entityId:r.entity_id,projectId:r.project_id,op:r.op,version:r.version,
+          deviceId:r.device_id,clientMutationId:r.client_mutation_id ?? undefined,payload:r.payload,at:r.created_at.toISOString()
+        }));
+        snapshot.syncConflicts=(await client.query("SELECT id,entity_id,entity_type,base_version,server_version,device_id,resolved,resolution,created_at FROM sync_conflicts WHERE workspace_id=$1 AND entity_type=ANY($2::text[]) ORDER BY created_at DESC",[ws,allowed])).rows.map(r=>({
+          id:r.id,entityId:r.entity_id,entityType:r.entity_type,localVersion:r.base_version,remoteVersion:r.server_version,deviceId:r.device_id,
+          reason:"Concurrent update",resolved:r.resolved,resolution:r.resolution,createdAt:r.created_at.toISOString()
+        }));
+        snapshot.events=(await client.query("SELECT * FROM workspace_events WHERE workspace_id=$1 ORDER BY at DESC",[ws])).rows.map(r=>({id:r.id,type:r.event_type,projectId:r.project_id,actorId:r.actor_id,payload:r.payload,at:r.at.toISOString()}));
+        snapshot.auditLog=(await client.query("SELECT * FROM audit_log WHERE workspace_id=$1 ORDER BY at DESC",[ws])).rows.map(r=>({id:r.id,correlationId:r.correlation_id,actorId:r.actor_id,actorName:r.actor_name,action:r.action,resourceType:r.resource_type,resourceId:r.resource_id,projectId:r.project_id,outcome:r.outcome,detail:redactSecrets(r.detail),at:r.at.toISOString()}));
+        return snapshot;
+      });
     } else {
       await this.init();
       copy = structuredClone(this.data);
+      delete copy.connections; delete copy.oauthCodes; delete copy.oauthClients;
     }
     const checksum = sha256Hex(JSON.stringify(copy));
     return {
@@ -3932,6 +3946,9 @@ export class WorkspaceStore {
     if (!WorkspaceStore.verifySnapshot(envelope)) {
       throw new WorkspaceError("INTEGRITY_ERROR", "Snapshot checksum verification failed", 400);
     }
+    await mkdir(dirname(isolatedFilePath), { recursive:true });
+    const reservation = await open(isolatedFilePath, "wx", 0o600);
+    await reservation.close();
     const target = new WorkspaceStore({ filePath: isolatedFilePath, mode: "file", label: "Isolated restore" });
     target.data = structuredClone(envelope.data);
     target.initialized = true;

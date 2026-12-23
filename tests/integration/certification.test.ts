@@ -224,17 +224,17 @@ describe("UNRIFT Cloud Certification Suite", () => {
     const p = await store.createProject({ name: "Concurrency Lab" });
     const t = await store.createTask({ projectId: p.id, title: "Exclusive task" });
 
-    const c1 = await store.claimTask(t.id, "ast_a", "A", 60_000, ASSISTANT_A);
+    const c1 = await store.claimTask(t.id, ASSISTANT_A.id, ASSISTANT_A.name, 60_000, ASSISTANT_A);
     await expect(
-      store.claimTask(t.id, "ast_b", "B", 60_000, ASSISTANT_B),
+      store.claimTask(t.id, ASSISTANT_B.id, ASSISTANT_B.name, 60_000, ASSISTANT_B),
     ).rejects.toMatchObject({ status: 409 });
 
     // Simulate expired lease (minimum production lease clamp is 1000ms)
-    const shortClaim = await store.claimTask(t.id, "ast_a", "A", 1000, ASSISTANT_A);
+    const shortClaim = await store.claimTask(t.id, ASSISTANT_A.id, ASSISTANT_A.name, 1000, ASSISTANT_A);
     await new Promise((r) => setTimeout(r, 1050));
     // Reclaim allowed after expiry
-    const c2 = await store.claimTask(t.id, "ast_b", "B", 60_000, ASSISTANT_B);
-    expect(c2.claim?.assistantId).toBe("ast_b");
+    const c2 = await store.claimTask(t.id, ASSISTANT_B.id, ASSISTANT_B.name, 60_000, ASSISTANT_B);
+    expect(c2.claim?.assistantId).toBe(ASSISTANT_B.id);
 
     // Stale worker attempting update with old token is rejected
     await expect(
