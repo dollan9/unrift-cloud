@@ -84,9 +84,11 @@ async function plan(lease:string){
       // Persist bounded keyset scan progress. Concurrent entity changes after baseline_start are reconciled on the delta feed.
       let remaining=64;
       while(position<order.length && remaining>0){
-        const q=await tx.query(canonical+" WHERE workspace_id=$1 AND entity_type=$2 AND entity_id>$3 AND NOT deleted ORDER BY entity_id LIMIT $4",[WS,order[position],after,remaining]);
+        const pageLimit=order[position]==="document"?1:Math.min(remaining,8);
+        const q=await tx.query(canonical+" WHERE workspace_id=$1 AND entity_type=$2 AND entity_id>$3 AND NOT deleted ORDER BY entity_id LIMIT $4",[WS,order[position],after,pageLimit]);
         for(const r of q.rows){await apply(r as Source);after=r.id;}
-        if(q.rows.length<remaining){position++;after="";}remaining-=q.rows.length;
+        if(q.rows.length<pageLimit){position++;after="";}remaining-=q.rows.length;
+        if(q.rows.some(r=>typeof r.payload?.content==="string"&&r.payload.content.length>1024*1024))break;
       }
       done=position===order.length;
       await flush("snapshot");if(done)await flush("seal");
@@ -97,13 +99,14 @@ async function plan(lease:string){
         seq=Number(pos.seq);if(!KINDS.includes(pos.kind))continue;
         const row=(await tx.query(canonical+" WHERE workspace_id=$1 AND entity_type=$2 AND entity_id=$3",[WS,pos.kind,pos.id])).rows[0];
         await apply((row??{...pos,deleted:true,payload:{}}) as Source);
+        if(typeof row?.payload?.content==="string"&&row.payload.content.length>1024*1024)break;
       }
       // Project visibility becoming shared again must also reinstate its still-shared, unchanged children.
       const rescan=(await tx.query("SELECT project_id,after_kind,after_id FROM knowledge_archive_rescan WHERE workspace_id=$1 ORDER BY project_id LIMIT 1",[WS])).rows[0];
       if(rescan){
-        const children=await tx.query(canonical+" WHERE workspace_id=$1 AND project_id=$2 AND entity_type=ANY($3::text[]) AND NOT deleted AND (entity_type,entity_id)>($4,$5) ORDER BY entity_type,entity_id LIMIT 64",[WS,rescan.project_id,KINDS.filter(k=>k!=="project"),rescan.after_kind,rescan.after_id]);
+        const children=await tx.query(canonical+" WHERE workspace_id=$1 AND project_id=$2 AND entity_type=ANY($3::text[]) AND NOT deleted AND (entity_type,entity_id)>($4,$5) ORDER BY entity_type,entity_id LIMIT 8",[WS,rescan.project_id,KINDS.filter(k=>k!=="project"),rescan.after_kind,rescan.after_id]);
         for(const child of children.rows)await apply(child as Source);
-        if(children.rows.length<64)await tx.query("DELETE FROM knowledge_archive_rescan WHERE workspace_id=$1 AND project_id=$2",[WS,rescan.project_id]);
+        if(children.rows.length<8)await tx.query("DELETE FROM knowledge_archive_rescan WHERE workspace_id=$1 AND project_id=$2",[WS,rescan.project_id]);
         else{const last=children.rows.at(-1)!;await tx.query("UPDATE knowledge_archive_rescan SET after_kind=$3,after_id=$4 WHERE workspace_id=$1 AND project_id=$2",[WS,rescan.project_id,last.kind,last.id]);}
       }
       await flush("delta");

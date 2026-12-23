@@ -1,3 +1,4 @@
+import {chunkRequested,encodePage,PLAIN,readPush,transport} from "@/lib/storage/sync-transport";
 import { NextResponse } from "next/server";
 import { authenticateMachineRequest } from "@/lib/connections/auth";
 import { getConnectionsStore } from "@/lib/connections/store";
@@ -7,6 +8,7 @@ import { WorkspaceError } from "@/lib/workspace/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration=60;
 
 /**
  * Unified Bearer-authenticated Desktop-to-Cloud bidirectional entity delta sync endpoint.
@@ -22,6 +24,10 @@ export async function GET(request: Request) {
     const sinceRaw = Number(url.searchParams.get("since") || 0);
     const since = Number.isFinite(sinceRaw) ? Math.max(0, sinceRaw) : 0;
     const headOnly = url.searchParams.get("headOnly") === "1";
+    const packed=url.searchParams.get("encoding")==="gzip-base64";
+    if(url.searchParams.has("encoding")&&!packed)throw new WorkspaceError("INVALID_SYNC_TRANSPORT","Unsupported pull encoding.",400);
+    const chunk=chunkRequested(url.searchParams);
+    if(chunk&&(!packed||headOnly))throw new WorkspaceError("INVALID_SYNC_TRANSPORT","Chunk requests require a compressed feed.",400);
     const limitRaw = Number(url.searchParams.get("limit") || 200);
     const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 200;
 
@@ -29,7 +35,7 @@ export async function GET(request: Request) {
     const wsStore = getWorkspaceStore();
 
     const [sync, counts] = await Promise.all([
-      wsStore.getSyncState(since, { headOnly, limit }, principal),
+      wsStore.getSyncState(since, { headOnly, limit:chunk?1:limit, maxBytes:packed?PLAIN:undefined }, principal),
       headOnly
         ? Promise.resolve(null)
         : wsStore.mode === "postgres"
@@ -43,16 +49,8 @@ export async function GET(request: Request) {
       Date.now() - started,
     );
 
-    return NextResponse.json(
-      {
-        ok: true,
-        sync,
-        counts,
-        storageMode: wsStore.mode,
-        serverTime: new Date().toISOString(),
-      },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    const page={ok:true,sync,counts,storageMode:wsStore.mode,serverTime:new Date().toISOString(),transport};
+    return NextResponse.json(packed?await encodePage(page,url.searchParams):page,{headers:{"Cache-Control":"no-store"}});
   } catch (err) {
     const status = err instanceof WorkspaceError ? err.status : 401;
     return NextResponse.json(
@@ -69,10 +67,7 @@ export async function POST(request: Request) {
   const started = Date.now();
   try {
     const { connection, principal } = await authenticateMachineRequest(request);
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!body) {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
+    const body=await readPush(request);
     const deviceId =
       typeof body.deviceId === "string" && body.deviceId.trim()
         ? body.deviceId.trim().slice(0, 128)

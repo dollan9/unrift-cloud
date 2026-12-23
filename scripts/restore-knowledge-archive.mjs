@@ -5,7 +5,7 @@ import {constants} from "node:fs";
 import {join,dirname,resolve} from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {pathToFileURL} from "node:url";
-const fmt="unrift.shared-knowledge.v1",ws="ws_default",limit=2*1024*1024;
+const fmt="unrift.shared-knowledge.v1",ws="ws_default",limit=32*1024*1024;
 const kinds=new Set("project task document milestone graph_node graph_edge checkpoint handoff memory skill rule lesson decision mistake solution software domain blueprint preference".split(" "));
 const hash=b=>createHash("sha256").update(b).digest("hex");
 async function read(dir,name){

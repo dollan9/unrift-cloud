@@ -11,7 +11,7 @@ export function archiveClient(initial:StoredHiDriveTokens,persist:(t:StoredHiDri
   let current=initial;
   const store={kind:"file" as const, read:async()=>current,write:async(t:StoredHiDriveTokens)=>{await persist(t);current=t;},clear:async()=>false};
   const get=(forceRefresh=false)=>getHiDriveAccessToken({store,forceRefresh,fetchImpl:opts.fetchImpl});
-  return new HiDriveClient({...opts,tokenProvider:()=>get(),refreshToken:()=>get(true),timeoutMs:10000});
+  return new HiDriveClient({...opts,tokenProvider:()=>get(),refreshToken:()=>get(true),timeoutMs:25000});
 }
 export async function locate(client:HiDriveClient,grant:StoredHiDriveTokens){
   const me=await client.archiveHome();
@@ -28,9 +28,10 @@ export function hiDriveTarget(client:HiDriveClient,dir:string):WriteTarget {
     const path=checked(file,body);
     const r=await client.download(path);
     if(!r.body||Number(r.headers.get("content-length")||0)>MAX_BYTES){await r.body?.cancel();throw Error("Archive readback size rejected.");}
-    const reader=r.body.getReader(), chunks:Buffer[]=[];let n=0;
-    for(;;){const x=await reader.read();if(x.done)break;n+=x.value.length;if(n>MAX_BYTES){await reader.cancel();throw Error("Archive readback exceeded size limit.");}chunks.push(Buffer.from(x.value));}
-    const actual=Buffer.concat(chunks).toString("utf8");if(actual!==body)throw Error("Immutable HiDrive object mismatch. No overwrite attempted.");return sha(actual);
+    const reader=r.body.getReader(),expected=Buffer.from(body,"utf8");let n=0;
+    for(;;){const x=await reader.read();if(x.done)break;const end=n+x.value.length;if(end>expected.length||!expected.subarray(n,end).equals(x.value)){await reader.cancel();throw Error("Immutable HiDrive object mismatch. No overwrite attempted.");}n=end;}
+    if(n!==expected.length)throw Error("Truncated HiDrive readback.");return sha(body);
+
   }
   return {verifyExisting,async putVerified(file,body){
     // Never use PUT/overwrite/autoname. An ambiguous timeout is safely retried at this exact path.

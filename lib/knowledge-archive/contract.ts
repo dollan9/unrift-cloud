@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-export const FORMAT="unrift.shared-knowledge.v1", MAX_BYTES=2*1024*1024;
+export const FORMAT="unrift.shared-knowledge.v1", MAX_BYTES=32*1024*1024;
 export const sha=(s:string)=>createHash("sha256").update(s).digest("hex");
 export function stable(x:unknown):string {
   if(Array.isArray(x))return "["+x.map(stable).join(",")+"]";

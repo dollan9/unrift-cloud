@@ -3542,10 +3542,10 @@ export class WorkspaceStore {
   // -------------------------------------------------------------------------
   // Unified Bidirectional Entity Sync (PostgreSQL & File/Memory parity)
   // -------------------------------------------------------------------------
-  async getSyncState(sinceSeq = 0, opts: { headOnly?: boolean; limit?: number } = {}, principal: Principal = OWNER_PRINCIPAL) {
+  async getSyncState(sinceSeq = 0, opts: { headOnly?: boolean; limit?: number; maxBytes?: number } = {}, principal: Principal = OWNER_PRINCIPAL) {
     assertWorkspaceSync(principal, "read");
     if (this.isPg) {
-      return pgPullSyncChanges({ sinceSeq, headOnly: opts.headOnly, limit: opts.limit });
+      return pgPullSyncChanges({ sinceSeq, headOnly: opts.headOnly, limit: opts.limit, maxBytes:opts.maxBytes });
     }
     await this.init();
     if (opts.headOnly) {

@@ -80,12 +80,12 @@ suite("private, first-party HiDrive archive HTTP flow (isolated PG + synthetic p
   let status=await (await GET()).json();expect(status.baselineVerified).toBe(true);expect(status.caughtUp).toBe(true);expect(status.verified).toBe(status.queued);
   expect(status.verifiedRecords).toBeGreaterThanOrEqual(74);expect(status.withheld).toBeGreaterThanOrEqual(4);
   const all=[...remote.values()].join("");expect(all).not.toMatch(/SENTINEL|uc_abcdefgh|fixture-refresh/);
-  const revision="Version two 🌌"+"\0".repeat(1025)+" \ud800 \udfff";
+  const revision="Synthetic archive contents ".repeat(690000)+"Version two 🌌"+"\0".repeat(1025)+" \ud800 \udfff";
   await put("document","za-doc","za-shared",{content:revision},2);
   await put("task","za-task","za-shared",{},2,true);
   await put("document","za-flash","za-shared",{content:"SENTINEL_REVOKED_BEFORE_TICK"});
   await put("document","za-flash","za-shared",{localOnly:true,content:"SENTINEL_REVOKED_BEFORE_TICK"},2);
-  await Promise.all([tick(signed()),tick(signed())]);status=await (await GET()).json();expect(status.caughtUp).toBe(true);
+  await Promise.all([tick(signed()),tick(signed())]);await tick(signed());status=await (await GET()).json();expect(status.caughtUp).toBe(true);
   // A queued record becomes private during a provider outage: neither the old body nor the private revision may be sent.
   await put("memory","za-pending-private","za-shared",{scope:"project",content:"SENTINEL_PENDING_REVOCATION"});
   broken="offline";expect((await tick(signed())).status).toBe(503);

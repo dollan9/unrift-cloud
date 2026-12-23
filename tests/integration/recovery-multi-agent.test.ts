@@ -1,3 +1,4 @@
+import {gzipSync,gunzipSync} from "node:zlib";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -399,5 +400,35 @@ suite("UNRIFT cross-provider canonical project workflow (isolated PostgreSQL)", 
       expect(changes.map(c=>c.seq)).toContain(b);
     } finally { release(); await first; }
   });
+  it("accepts a realistic 10.9 MB native document and reassembles its exact immutable compressed change across bounded HTTP responses",async()=>{
+    const store=new WorkspaceStore({mode:"postgres",filePath:null});resetWorkspaceStoreForTests(store);
+    const conns=new ConnectionsStore({mode:"postgres",filePath:null});resetConnectionsStoreForTests(conns);
+    const grant=(await conns.createConnection({name:"Large native desktop",category:"desktop",hostId:"unrift-desktop",method:"oauth",profile:"full_workspace"})).accessToken;
+    const project=await rest<Project>(grant,"project.create",{name:"Big record fixture"});
+    const get=(query:string)=>pull(new Request(base+"/api/cloud-sync?"+query,{headers:{authorization:"Bearer "+grant}}));
+    const head=await (await get("headOnly=1")).json();expect(head.transport.protocolVersion).toBe(4);
+    const since=head.sync.currentSeq,id="big-synthetic-"+randomBytes(4).toString("hex");
+    const noise=randomBytes(2_710_000).toString("base64"),text=noise+"x".repeat(10_931_673-noise.length);
+    const original={protocolVersion:3,deviceId:"large-fixture",changes:[{entityType:"document",entityId:id,projectId:project.id,clientMutationId:id+"-v1",baseVersion:0,payload:{title:"Synthetic large document",content:text}}]};
+    const packed={encoding:"gzip-base64",data:gzipSync(JSON.stringify(original),{level:5}).toString("base64")};
+    const wire=Buffer.byteLength(JSON.stringify(packed));expect(wire).toBeGreaterThan(3*1024*1024);expect(wire).toBeLessThan(4*1024*1024);
+    const post=()=>push(request("/api/cloud-sync",packed,grant));
+    const result=await (await post()).json();expect(result.accepted,result.error).toBe(1);
+    const duplicate=await (await post()).json();expect(duplicate.skippedDuplicate).toBe(1);expect(duplicate.currentSeq).toBe(result.currentSeq);
+    const firstResp=await get("since="+since+"&limit=50&encoding=gzip-base64"),firstText=await firstResp.text();expect(firstResp.status).toBe(200);expect(Buffer.byteLength(firstText)).toBeLessThan(4*1024*1024);
+    const first=JSON.parse(firstText);expect(first.encoding).toBe("gzip-base64-chunk");expect(first.parts).toBeGreaterThan(1);expect(first.meta.sync.nextSeq).toBe(first.seq);
+    const blobs=[Buffer.from(first.data,"base64")];
+    await push(request("/api/cloud-sync",{changes:[{entityType:"document",entityId:id+"tail",projectId:project.id,baseVersion:0,payload:{title:"Follow-on",content:"After the original immutable change"}}]},grant));
+    const prefix="since="+since+"&limit=1&encoding=gzip-base64&chunkSeq="+first.seq+"&chunkHash=";
+    expect((await get(prefix+"0".repeat(64)+"&chunkPart=1")).status).toBe(409);
+    for(let i=1;i<first.parts;i++){
+      const part=await(await get(prefix+first.sha256+"&chunkPart="+i)).json();expect(part.part).toBe(i);expect(part.sha256).toBe(first.sha256);expect(part.meta).toBeUndefined();blobs.push(Buffer.from(part.data,"base64"));
+    }
+    const zipped=Buffer.concat(blobs);expect(zipped.length).toBe(first.compressedBytes);expect(createHash("sha256").update(zipped).digest("hex")).toBe(first.sha256);
+    const raw=gunzipSync(zipped);expect(raw.length).toBe(first.uncompressedBytes);
+    const doc=JSON.parse(raw.toString("utf8"));expect(doc.seq).toBe(first.seq);expect(doc.payload.content===text).toBe(true);expect(doc.payload.versions[0].content===text).toBe(true);
+    const later=await(await get("since="+first.seq+"&encoding=gzip-base64")).json();expect(later.encoding).toBe("gzip-base64");
+    expect(JSON.parse(gunzipSync(Buffer.from(later.data,"base64")).toString()).sync.changes[0].entityId).toBe(id+"tail");
+  },60000);
 
 });

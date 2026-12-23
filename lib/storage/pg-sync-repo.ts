@@ -907,10 +907,11 @@ export async function pgPullSyncChanges(input: {
   projectId?: string;
   limit?: number;
   headOnly?: boolean;
+  maxBytes?: number;
 }) {
   const wsId = input.workspaceId ?? DEFAULT_WORKSPACE_ID;
   const since = Math.max(0, Math.floor(input.sinceSeq));
-  const limit = Math.min(500, Math.max(1, input.limit ?? 200));
+  let limit = Math.min(500, Math.max(1, input.limit ?? 200));
 
   const seqRes = await pgQuery<{ current_seq: string; updated_at: string }>(
     `SELECT COALESCE(MAX(seq), 0) AS current_seq, COALESCE(MAX(created_at), NOW())::text AS updated_at
@@ -930,6 +931,13 @@ export async function pgPullSyncChanges(input: {
     };
   }
 
+  if(input.maxBytes){
+    // Size metadata only: avoid materializing hundreds of large TOAST values in Node
+    // before page selection. PostgreSQL's rendered JSONB includes spaces, so this is a conservative budget.
+    const sizes=await pgQuery<{bytes:number}>("SELECT octet_length(COALESCE(payload_exact::text,payload::text)) AS bytes FROM sync_changes WHERE workspace_id=$1 AND seq>$2 AND seq<=$3 AND ($4::text IS NULL OR project_id=$4) ORDER BY seq LIMIT $5",[wsId,since,currentSeq,input.projectId??null,limit]);
+    let n=0,bytes=0;for(const row of sizes.rows){if(n>0&&bytes+row.bytes+512>input.maxBytes)break;if(n===0&&row.bytes>input.maxBytes*2)throw new WorkspaceError("SYNC_RECORD_TOO_LARGE","Record exceeds the negotiated transport limit; cursor unchanged.",413);bytes+=row.bytes+512;n++;}
+    if(n>0)limit=n;
+  }
   const changeQuery = input.projectId
     ? pgQuery<{
         seq: string;
@@ -984,7 +992,7 @@ export async function pgPullSyncChanges(input: {
       created_at: Date;
     }>(
       `SELECT id, entity_type, entity_id, device_id, base_version, server_version,
-              client_payload, server_payload, resolved, resolution, created_at
+              resolved, resolution, created_at
        FROM sync_conflicts
        WHERE workspace_id = $1 AND resolved = FALSE
        ORDER BY created_at DESC
