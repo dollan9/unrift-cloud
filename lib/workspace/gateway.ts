@@ -1,3 +1,10 @@
+import {
+  connectDiscoverTools,
+  connectExecuteAction,
+  connectGetToolSchema,
+  isAccountAuthorizedForPrincipal,
+} from "@/lib/connect/gateway";
+import { getConnectStore } from "@/lib/connect/store";
 import { assertScope } from "./security";
 import type { WorkspaceStore } from "./store";
 import type { IntelligenceKind, Priority, Principal, TaskStatus } from "./types";
@@ -17,6 +24,7 @@ export interface GatewayCapability {
     | "automations"
     | "insights"
     | "sync"
+    | "connect"
     | "system";
   scope: string;
   summary: string;
@@ -102,6 +110,17 @@ export const GATEWAY_CAPABILITIES: GatewayCapability[] = [
   { op: "sync.push", category: "sync", scope: "sync:write", summary: "Push offline changes with conflict detection", inputHint: "{ deviceId, changes }", schema: { type: "object", required: ["deviceId", "changes"], properties: { deviceId: { type: "string" }, changes: { type: "array" } } } },
   { op: "audit.list", category: "sync", scope: "sync:read", summary: "Read recent secret-redacted audit entries", inputHint: "{ limit?: number }", schema: { type: "object", properties: { limit: { type: "number" } } } },
   { op: "diagnostics", category: "system", scope: "integrations:read", summary: "Inspect workspace health, schema version, and counts", inputHint: "{}", schema: { type: "object", properties: {} } },
+  // UNRIFT Connect — Universal Integration Marketplace & Shared Tool Execution
+  { op: "connect.apps.list", category: "connect", scope: "integrations:read", summary: "Search and browse discoverable UNRIFT Connect applications and connectors", inputHint: "{ query?, category?, providerKind?, limit? }", schema: { type: "object", properties: { query: { type: "string" }, category: { type: "string" }, providerKind: { type: "string" }, limit: { type: "number" } } } },
+  { op: "connect.accounts.list", category: "connect", scope: "integrations:read", summary: "List connected external accounts authorized for this assistant", inputHint: "{ appSlug?, projectId? }", schema: { type: "object", properties: { appSlug: { type: "string" }, projectId: { type: "string" } } } },
+  { op: "connect.tools.search", category: "connect", scope: "integrations:read", summary: "Discover external tools across connected apps without loading all schemas", inputHint: "{ query?, appSlug?, category?, access?, projectId?, limit? }", schema: { type: "object", properties: { query: { type: "string" }, appSlug: { type: "string" }, category: { type: "string" }, access: { type: "string", enum: ["read", "write", "destructive"] }, projectId: { type: "string" }, limit: { type: "number" } } } },
+  { op: "connect.tools.schema", category: "connect", scope: "integrations:read", summary: "Retrieve exact input schema and authorized accounts for a specific external action", inputHint: "{ actionId }", schema: { type: "object", required: ["actionId"], properties: { actionId: { type: "string" } } } },
+  { op: "connect.tools.execute", category: "connect", scope: "integrations:execute", summary: "Execute an authorized external app action through the UNRIFT Connect gateway", inputHint: "{ actionId, args?, accountId?, projectId?, idempotencyKey?, confirmDestructive? }", schema: { type: "object", required: ["actionId"], properties: { actionId: { type: "string" }, args: { type: "object" }, accountId: { type: "string" }, projectId: { type: "string" }, idempotencyKey: { type: "string" }, confirmDestructive: { type: "boolean" } } } },
+  { op: "connect.tools.batch", category: "connect", scope: "integrations:execute", summary: "Execute up to 5 authorized external actions in a bounded sequential batch", inputHint: "{ calls: [{ actionId, args?, accountId?, projectId?, idempotencyKey? }] }", schema: { type: "object", required: ["calls"], properties: { calls: { type: "array", items: { type: "object" } } } } },
+  { op: "connect.health", category: "connect", scope: "integrations:read", summary: "Inspect UNRIFT Connect provider backends, connected accounts, and execution policy", inputHint: "{}", schema: { type: "object", properties: {} } },
+  { op: "connect.project.bindings", category: "connect", scope: "integrations:read", summary: "List external accounts and resources bound to a project", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { op: "connect.activity", category: "connect", scope: "integrations:read", summary: "Inspect recent UNRIFT Connect tool executions and webhook events", inputHint: "{ limit? }", schema: { type: "object", properties: { limit: { type: "number" } } } },
+  { op: "connect.policy.get", category: "connect", scope: "integrations:read", summary: "Read workspace UNRIFT Connect assistant sharing and safety policy", inputHint: "{}", schema: { type: "object", properties: {} } },
 ];
 
 export function gatewaySearch(query = "", category?: string): Omit<GatewayCapability, "schema">[] {
@@ -460,6 +479,90 @@ export async function gatewayExecute(
       return store.listAudit(typeof args.limit === "number" ? args.limit : 50);
     case "diagnostics":
       return store.health();
+    case "connect.apps.list":
+      return getConnectStore().listCatalog({
+        query: str("query") || undefined,
+        category: str("category") || undefined,
+        providerKind: str("providerKind") || undefined,
+        limit: typeof args.limit === "number" ? args.limit : 40,
+      });
+    case "connect.accounts.list": {
+      const cStore = getConnectStore();
+      const policy = await cStore.getPolicy();
+      const accts = await cStore.listAccounts(str("appSlug") || undefined);
+      const pid = str("projectId") || undefined;
+      return accts.filter((a) =>
+        isAccountAuthorizedForPrincipal(a, principal, {
+          autoShareWithAssistants: policy.autoShareWithAssistants,
+          projectId: pid,
+        }).allowed,
+      );
+    }
+    case "connect.tools.search":
+      return connectDiscoverTools(getConnectStore(), principal, {
+        query: str("query") || undefined,
+        appSlug: str("appSlug") || undefined,
+        category: str("category") || undefined,
+        access: (str("access") as "read" | "write" | "destructive") || undefined,
+        projectId: str("projectId") || undefined,
+        limit: typeof args.limit === "number" ? args.limit : 30,
+      });
+    case "connect.tools.schema":
+      return connectGetToolSchema(getConnectStore(), principal, str("actionId"));
+    case "connect.tools.execute":
+      return connectExecuteAction(getConnectStore(), principal, {
+        actionId: str("actionId"),
+        args: (args.args && typeof args.args === "object" ? args.args : {}) as Record<string, unknown>,
+        accountId: str("accountId") || undefined,
+        projectId: str("projectId") || undefined,
+        idempotencyKey: str("idempotencyKey") || undefined,
+        confirmDestructive: args.confirmDestructive === true,
+      });
+    case "connect.tools.batch": {
+      const calls = Array.isArray(args.calls) ? (args.calls as Array<Record<string, unknown>>).slice(0, 5) : [];
+      const results = [];
+      for (const c of calls) {
+        results.push(
+          await connectExecuteAction(getConnectStore(), principal, {
+            actionId: String(c.actionId ?? ""),
+            args: (c.args && typeof c.args === "object" ? c.args : {}) as Record<string, unknown>,
+            accountId: typeof c.accountId === "string" ? c.accountId : undefined,
+            projectId: typeof c.projectId === "string" ? c.projectId : undefined,
+            idempotencyKey: typeof c.idempotencyKey === "string" ? c.idempotencyKey : undefined,
+            confirmDestructive: c.confirmDestructive === true,
+          }),
+        );
+      }
+      return { count: results.length, results };
+    }
+    case "connect.health": {
+      const cStore = getConnectStore();
+      const [providers, accounts, policy] = await Promise.all([
+        cStore.listProviders(),
+        cStore.listAccounts(),
+        cStore.getPolicy(),
+      ]);
+      return {
+        mode: cStore.mode,
+        providers,
+        connectedAccounts: accounts.filter((a) => a.status === "connected" && a.enabled).length,
+        totalAccounts: accounts.length,
+        policy,
+      };
+    }
+    case "connect.project.bindings":
+      return getConnectStore().listProjectBindings(str("projectId") || undefined);
+    case "connect.activity": {
+      const cStore = getConnectStore();
+      const limit = typeof args.limit === "number" ? args.limit : 30;
+      const [executions, webhooks] = await Promise.all([
+        cStore.listExecutions(limit),
+        cStore.listWebhooks(limit),
+      ]);
+      return { executions, webhooks };
+    }
+    case "connect.policy.get":
+      return getConnectStore().getPolicy();
     default:
       throw new WorkspaceError("NOT_FOUND", `Unknown gateway operation: ${op}`, 404);
   }

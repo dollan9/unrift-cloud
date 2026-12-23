@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthConfig } from "@/lib/auth/config";
 import { getCurrentSession } from "@/lib/auth/current";
+import { authenticateMachineRequest } from "@/lib/connections/auth";
 import { OWNER_PRINCIPAL } from "./security";
 import type { Principal } from "./types";
 import { WorkspaceError } from "./types";
@@ -26,7 +27,11 @@ export function wsError(error: unknown) {
   );
 }
 
-export async function resolvePrincipal(): Promise<Principal> {
+export async function resolvePrincipal(request?: Request): Promise<Principal> {
+  if (request?.headers.get("authorization")?.startsWith("Bearer ")) {
+    const { principal } = await authenticateMachineRequest(request);
+    return principal;
+  }
   const session = await getCurrentSession();
   const config = getAuthConfig();
   if (!session) {

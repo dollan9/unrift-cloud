@@ -26,11 +26,14 @@ const PUBLIC_PATHS = new Set([
 
 function isPublic(pathname: string, hasBearer: boolean): boolean {
   if (PUBLIC_PATHS.has(pathname)) return true;
-  // Authenticated machine Bearer access to private artifact upload/download (verified inside route handler).
+  // Incoming HMAC-verified UNRIFT Connect webhooks
+  if (/^\/api\/connect\/webhooks\/[^/]+$/.test(pathname)) return true;
+  // Authenticated machine Bearer access to private artifact upload/download and UNRIFT Connect APIs
   if (
     hasBearer &&
     (pathname === "/api/workspace/artifacts/upload" ||
-      /^\/api\/workspace\/artifacts\/[^/]+\/download$/.test(pathname))
+      /^\/api\/workspace\/artifacts\/[^/]+\/download$/.test(pathname) ||
+      pathname.startsWith("/api/connect/"))
   ) {
     return true;
   }

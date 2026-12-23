@@ -128,6 +128,37 @@ const MCP_TOOLS = [
     description: "Inspect workspace store health, sync cursor, entity counts, and active connection identity.",
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "unrift_connect_discover",
+    description: "Discover connected external apps and their authorized tools on demand (schema-on-demand without bloating context).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Natural-language task or keyword (e.g. 'github issues', 'slack message', 'calendar')." },
+        appSlug: { type: "string" },
+        category: { type: "string" },
+        access: { type: "string", enum: ["read", "write", "destructive"] },
+        projectId: { type: "string" },
+        limit: { type: "number" },
+      },
+    },
+  },
+  {
+    name: "unrift_connect_execute",
+    description: "Execute an authorized external application action via UNRIFT Connect (credentials stay server-side; supports multi-account & idempotency).",
+    inputSchema: {
+      type: "object",
+      required: ["actionId"],
+      properties: {
+        actionId: { type: "string", description: "Namespaced action ID from unrift_connect_discover, e.g. 'github.issues.list'." },
+        args: { type: "object" },
+        accountId: { type: "string" },
+        projectId: { type: "string" },
+        idempotencyKey: { type: "string" },
+        confirmDestructive: { type: "boolean" },
+      },
+    },
+  },
 ];
 
 export async function handleMcpRpc(
@@ -160,8 +191,8 @@ export async function handleMcpRpc(
         protocolVersion: negotiated,
         serverInfo: { name: "unrift-cloud-mcp", version: "2.0.0" },
         capabilities: {
-          tools: { listChanged: false },
-          resources: { listChanged: false, subscribe: false },
+          tools: { listChanged: true },
+          resources: { listChanged: true, subscribe: false },
           prompts: { listChanged: false },
         },
       });
@@ -208,6 +239,10 @@ export async function handleMcpRpc(
               allowedProjectIds: connection.allowedProjectIds,
             },
           };
+        } else if (name === "unrift_connect_discover") {
+          data = await gatewayExecute(store, "connect.tools.search", args, principal);
+        } else if (name === "unrift_connect_execute") {
+          data = await gatewayExecute(store, "connect.tools.execute", args, principal);
         } else {
           return err(-32601, `Unknown tool: ${name}`);
         }
@@ -231,6 +266,8 @@ export async function handleMcpRpc(
           { uri: "unrift://projects", name: "Authorized Projects", mimeType: "application/json" },
           { uri: "unrift://rules/effective", name: "Effective Rules", mimeType: "application/json" },
           { uri: "unrift://connection/self", name: "Connection Identity", mimeType: "application/json" },
+          { uri: "unrift://connect/apps", name: "UNRIFT Connect Discoverable Apps", mimeType: "application/json" },
+          { uri: "unrift://connect/accounts", name: "UNRIFT Connect Authorized External Accounts", mimeType: "application/json" },
         ],
       });
     case "resources/read": {
@@ -241,6 +278,8 @@ export async function handleMcpRpc(
         else if (uri === "unrift://projects") data = await gatewayExecute(store, "project.list", {}, principal);
         else if (uri === "unrift://rules/effective") data = await gatewayExecute(store, "rules.list", {}, principal);
         else if (uri === "unrift://connection/self") data = { id: connection.id, name: connection.name, profile: connection.profile, scopes: connection.scopes };
+        else if (uri === "unrift://connect/apps") data = await gatewayExecute(store, "connect.apps.list", {}, principal);
+        else if (uri === "unrift://connect/accounts") data = await gatewayExecute(store, "connect.accounts.list", {}, principal);
         else return err(-32002, `Resource not found: ${uri}`);
         return ok({ contents: [{ uri, mimeType: "application/json", text: JSON.stringify(data) }] });
       } catch (e) {
