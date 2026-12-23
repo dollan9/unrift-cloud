@@ -1,0 +1,15 @@
+[Unit]
+Description=UNRIFT private HiDrive knowledge archive tick
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /usr/local/libexec/unrift-knowledge-archive-tick.py
+TimeoutStartSec=55
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+UMask=0077

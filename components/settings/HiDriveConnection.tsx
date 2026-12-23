@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { KnowledgeArchive } from "./KnowledgeArchive";
 import { useRouter } from "next/navigation";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
@@ -197,6 +198,7 @@ export function HiDriveConnection({
         </div>
       </div>
 
+      <KnowledgeArchive connected={status.state === "connected" && status.store === "cookie"}/>
       <details className="details">
         <summary>HiDrive setup</summary>
         <div className="details-body">
@@ -267,7 +269,7 @@ export function HiDriveConnection({
             </p>
           ) : status.store === "cookie" ? (
             <p className="meta" style={{ marginTop: 12 }}>
-              Encrypted, HttpOnly cookie — no disk or database required. Disconnect clears it.
+              Encrypted, HttpOnly cookie. Enabling the archive also stores an encrypted background grant. Disconnect clears both.
             </p>
           ) : null}
         </div>

@@ -232,6 +232,7 @@ export class HiDriveClient {
       response = await this.fetchImpl(url, {
         ...init,
         method,
+        redirect:"error",
         headers,
         cache: "no-store",
         signal: AbortSignal.timeout(this.timeoutMs),
@@ -306,6 +307,22 @@ export class HiDriveClient {
       entries,
       nextOffset,
     };
+  }
+
+  async archiveHome():Promise<{account:string;home:string;alias:string}>{
+    const r=await this.json<Record<string,unknown>>(await this.send("GET","user/me",{fields:"alias,home,home_id"}));
+    const alias=asString(r.alias), raw=asString(r.home), account=asString(r.home_id);
+    if(!alias || !raw || !account)throw new HiDriveApiError("HiDrive did not identify a private home folder.","ARCHIVE_HOME",409);
+    const home=normalizePath(raw.replace(/^\/?root(?=\/users\/)/,"")).replace(/\/$/,"");
+    if(!/^\/users\/[^/]+$/.test(home))throw new HiDriveApiError("Archive requires a verified private home directory.","ARCHIVE_HOME",409);
+    return {account,home,alias};
+  }
+  async archiveDirectory(path:string):Promise<void>{
+    try{if((await this.stat(path)).type!=="dir")throw new HiDriveApiError("Archive destination is not a directory.","ARCHIVE_DESTINATION",409);return;}
+    catch(e){if(!(e instanceof HiDriveApiError) || e.status!==404)throw e;}
+    try {const r=await this.send("POST","dir",{path:normalizePath(path)});await r.body?.cancel();}
+    catch(e){if(!(e instanceof HiDriveApiError) || e.status!==409)throw e;}
+    if((await this.stat(path)).type!=="dir")throw new HiDriveApiError("Archive destination is not a directory.","ARCHIVE_DESTINATION",409);
   }
 
   async stat(path: string): Promise<HiDriveEntry> {

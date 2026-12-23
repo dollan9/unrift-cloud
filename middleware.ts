@@ -28,6 +28,7 @@ const PUBLIC_PATHS = new Set([
 ]);
 
 function isPublic(pathname: string, method: string, hasBearer: boolean): boolean {
+  if (pathname === "/api/internal/knowledge-archive" && method === "POST") return true; // HMAC-verified inside the handler.
   if (PUBLIC_PATHS.has(pathname)) return true;
   // External autonomous agents may submit pending authorization requests (approval required in Cloud).
   if (pathname === "/api/agents/requests" && method === "POST") return true;

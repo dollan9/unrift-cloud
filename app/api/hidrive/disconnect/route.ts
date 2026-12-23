@@ -1,3 +1,5 @@
+import { disableArchive } from "@/lib/knowledge-archive/engine";
+import { isPostgresConfigured } from "@/lib/storage/pg";
 import { cookies } from "next/headers";
 import { getCurrentSession } from "@/lib/auth/current";
 import { originGuard, json } from "@/lib/api/respond";
@@ -17,6 +19,7 @@ export async function POST(request: Request) {
   if (!session) {
     return json({ error: "Authentication required", code: "UNAUTHORIZED" }, 401);
   }
+  if (!request.headers.get("origin")) return json({error:"Origin required"},403);
   const guard = originGuard(request);
   if (guard) return guard;
 
@@ -25,6 +28,7 @@ export async function POST(request: Request) {
     const store = getHiDriveTokenStore(process.env, {
       cookieValue: cookieStore.get(HIDRIVE_TOKEN_COOKIE)?.value,
     });
+    if (isPostgresConfigured()) await disableArchive();
     const cleared = await store.clear();
     if (!cleared) {
       return json(

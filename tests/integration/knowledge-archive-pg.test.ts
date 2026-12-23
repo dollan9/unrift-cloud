@@ -1,0 +1,116 @@
+import {afterAll,describe,expect,it,vi} from "vitest";
+import {createHmac} from "node:crypto";
+import {mkdtemp,readFile,writeFile,rm} from "node:fs/promises";
+import {join,basename} from "node:path";
+import {tmpdir} from "node:os";
+import {Pool} from "pg";
+import {spawnSync} from "node:child_process";
+import {pgQuery,pgWorkspaceTransaction,closePgPoolForTests} from "@/lib/storage/pg";
+import {pgCommitEntityTx} from "@/lib/storage/pg-sync-repo";
+import {encryptTokenCookie} from "@/lib/hidrive/token-store";
+import {HIDRIVE_TOKEN_COOKIE} from "@/lib/hidrive/config";
+import {archiveStatus} from "@/lib/knowledge-archive/engine";
+import {POST as owner,GET} from "@/app/api/hidrive/knowledge-archive/route";
+import {POST as tick} from "@/app/api/internal/knowledge-archive/route";
+import {POST as disconnect} from "@/app/api/hidrive/disconnect/route";
+import {normalizeIncomingEntity} from "@/lib/storage/entity-codec";
+const ctx=vi.hoisted(()=>({owner:true,cookie:""}));
+vi.mock("@/lib/auth/current",()=>({getCurrentSession:async()=>ctx.owner?{payload:{sid:"fixture"}}:null}));
+vi.mock("next/headers",()=>({cookies:async()=>({get:(k:string)=>k===HIDRIVE_TOKEN_COOKIE?{value:ctx.cookie}:undefined})}));
+const enabled=process.env.UNRIFT_RECOVERY_PG_TEST==="1";
+if(enabled){const url=new URL(process.env.DATABASE_URL??"");if(!["127.0.0.1","localhost"].includes(url.hostname)||url.pathname!=="/unrift_recovery_test")throw Error("Disposable loopback fixture required.");}
+const suite=enabled?describe:describe.skip;
+const base="https://unrift-test.invalid",home="/users/archive-fixture";
+const grant={accessToken:"fixture-access",refreshToken:"fixture-refresh",alias:"archive-fixture",accountId:"fixture",scope:"admin,rw",tokenType:"Bearer",updatedAt:Date.now(),accessTokenExpiresAt:Date.now()+3600_000};
+const req=(action:string,origin=base)=>new Request(base+"/api/hidrive/knowledge-archive",{method:"POST",headers:{host:"unrift-test.invalid",origin,"content-type":"application/json"},body:JSON.stringify({action})});
+const signed=(t=String(Math.floor(Date.now()/1000)),secret="fixture-tick")=>new Request(base+"/api/internal/knowledge-archive",{method:"POST",headers:{"x-unrift-archive-time":t,"x-unrift-archive-signature":createHmac("sha256",secret).update("unrift.archive.tick.v1\n"+t).digest("hex")}});
+suite("private, first-party HiDrive archive HTTP flow (isolated PG + synthetic provider)",()=>{
+ afterAll(async()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();await closePgPoolForTests();});
+ it("authenticates, retries identical immutable objects, filters protected data, paginates, verifies, replays and disables",async()=>{
+  vi.stubEnv("HIDRIVE_TOKEN_KEY","fixture encryption only never production");vi.stubEnv("UNRIFT_API_TOKEN","fixture-tick");vi.stubEnv("VERCEL","1");vi.stubEnv("HIDRIVE_TOKEN_STORE","cookie");
+  ctx.cookie=encryptTokenCookie(grant,process.env.HIDRIVE_TOKEN_KEY!);
+  const remote=new Map<string,string>(),dirs=new Set([home]),seen:string[]=[];
+  let broken="identity",homeid="fixture-home-id",alias=grant.alias;
+  vi.stubGlobal("fetch",async(input:URL|string,opts:RequestInit={})=>{
+   const url=new URL(input),qp=url.searchParams,api=url.pathname.replace("/2.1/",""),method=opts.method??"GET";
+   expect(url.origin).toBe("https://api.hidrive.strato.com");expect(new Headers(opts.headers).get("authorization")).toBe("Bearer fixture-access");expect(opts.redirect).toBe("error");
+   const path=qp.get("path")??(qp.get("dir")+"/"+qp.get("name"));seen.push(method+" "+api+" "+path);
+   const js=(obj:unknown,status=200)=>Response.json(obj,{status});
+   if(api==="user/me")return js({home:"root"+home,home_id:homeid,alias});
+   if(!path.startsWith(home))throw Error("Unrelated directory access");
+   if(api==="meta")return dirs.has(path)?js({type:"dir",path,id:path===home?homeid:path,writable:true}):js({},404);
+   if(api==="dir"&&method==="POST"){dirs.add(path);return js({},201);}
+   if(api==="file"&&method==="POST"){if(broken==="offline"&&path.includes("segment-"))return js({},503);if(remote.has(path))return js({},409);remote.set(path,String(opts.body));return js({},201);}
+   if(api==="file"&&method==="GET"&&remote.has(path)){if((broken==="identity"&&path.endsWith("archive-identity.json"))||(broken==="receipt"&&path.includes("receipt-"))){broken="";return new Response("corrupt");}return new Response(remote.get(path));}
+   if(api==="file"&&method==="GET")return js({},404);
+   throw Error("Unexpected fake HiDrive call");
+  });
+  const put=(kind:string,id:string,project:string|null,payload:Record<string,unknown>,version=1,del=false)=>pgWorkspaceTransaction(tx=>pgCommitEntityTx(tx,{entityType:kind,entityId:id,projectId:project,version,payload,op:del?"delete":"upsert"}));
+  await put("project","za-shared","za-shared",{name:"Archive knowledge demo",specifications:"Shared spec"});
+  await put("task","za-task","za-shared",{title:"Shared task",claim:{leaseToken:"SENTINEL_LEASE"},history:[{detail:"SENTINEL_HISTORY"}]});
+  await put("project","za-private","za-private",{name:"SENTINEL_PRIVATE_PROJECT",metadata:{visibility:"private"}});
+  await put("task","za-private-child","za-private",{title:"SENTINEL_CHILD"});
+  await put("channel","za-channel",null,{kind:"private",body:"SENTINEL_CHANNEL"});
+  await put("message","za-message",null,{body:"SENTINEL_MESSAGE"});
+  await put("owner_settings","za-owner",null,{password:"SENTINEL_OWNER"});
+  await put("document","za-doc","za-shared",{content:"Current shared plan",versions:[{content:"SENTINEL_OLD_DOC"}],secret:"SENTINEL_CREDENTIAL"});
+  await put("memory","za-secret",null,{scope:"global",content:"Use uc_abcdefghijkLM1234567890"});
+  await put("memory","za-private-mem",null,{scope:"global",content:"SENTINEL_AGENT",metadata_json:'{"shared":false}'});
+  await put("memory","za-gone",null,{scope:"global",content:"SENTINEL_DELETED"});
+  await put("memory","za-gone",null,{},2,true);
+  await put("graph_edge","za-edge","za-shared",{sourceId:"node-a",targetId:"node-b",relationType:"uses",x:"SENTINEL_GEOMETRY"});
+  await pgWorkspaceTransaction(async tx=>{for(let i=0;i<70;i++)await pgCommitEntityTx(tx,{entityType:"memory",entityId:"za-mem-"+i,projectId:"za-shared",op:"upsert",version:1,payload:{title:"Shared memory "+i,content:"Synthetic",scope:"project"}});});
+  expect(normalizeIncomingEntity("memory","m",{scope:"private",content:"x"},new Date().toISOString()).payload.localOnly).toBe(true);
+  ctx.owner=false;expect((await owner(req("enable"))).status).toBe(401);expect((await GET()).status).toBe(401);ctx.owner=true;
+  expect((await owner(req("enable","https://outside.invalid"))).status).toBe(403);
+  expect((await tick(signed("1770000000"))).status).toBe(401);expect((await tick(signed(undefined,"wrong"))).status).toBe(401);expect(seen).toHaveLength(0);
+  // Missing first acknowledgement must reuse the persisted identity; never overwrite provider objects.
+  expect((await owner(req("enable"))).status).toBe(409);expect((await archiveStatus()).enabled).toBe(false);expect(remote.size).toBe(1);
+  broken="receipt";expect((await owner(req("enable"))).status).toBe(503);expect((await archiveStatus()).verified).toBe(0);
+  expect((await pgQuery("SELECT body FROM knowledge_archive_outbox WHERE verified_at IS NULL")).rows[0].body).toContain("snapshot");
+  const cipher=(await pgQuery("SELECT encrypted_grant FROM knowledge_archive_state")).rows[0].encrypted_grant;expect(cipher).not.toContain("fixture-refresh");
+  for(let i=0;i<6;i++)expect((await tick(signed())).status).toBe(200);
+  let status=await (await GET()).json();expect(status.baselineVerified).toBe(true);expect(status.caughtUp).toBe(true);expect(status.verified).toBe(status.queued);
+  expect(status.verifiedRecords).toBeGreaterThanOrEqual(74);expect(status.withheld).toBeGreaterThanOrEqual(4);
+  const all=[...remote.values()].join("");expect(all).not.toMatch(/SENTINEL|uc_abcdefgh|fixture-refresh/);
+  await put("document","za-doc","za-shared",{content:"Version two"},2);
+  await put("task","za-task","za-shared",{},2,true);
+  await put("document","za-flash","za-shared",{content:"SENTINEL_REVOKED_BEFORE_TICK"});
+  await put("document","za-flash","za-shared",{localOnly:true,content:"SENTINEL_REVOKED_BEFORE_TICK"},2);
+  await Promise.all([tick(signed()),tick(signed())]);status=await (await GET()).json();expect(status.caughtUp).toBe(true);
+  // A queued record becomes private during a provider outage: neither the old body nor the private revision may be sent.
+  await put("memory","za-pending-private","za-shared",{scope:"project",content:"SENTINEL_PENDING_REVOCATION"});
+  broken="offline";expect((await tick(signed())).status).toBe(503);
+  await put("memory","za-pending-private","za-shared",{scope:"private",content:"SENTINEL_PENDING_REVOCATION"},2);broken="";
+  for(let i=0;i<3;i++)expect((await tick(signed())).status).toBe(200);
+  status=await (await GET()).json();expect([...remote.values()].join("")).not.toContain("SENTINEL_PENDING_REVOCATION");
+  const tmp=await mkdtemp(join(tmpdir(),"unrift-hidrive-test-"));
+  try{
+   for(const [name,body] of remote)await writeFile(join(tmp,basename(name)),body);
+   const out=join(tmp,"recovered.json"),args=["scripts/restore-knowledge-archive.mjs",tmp,out,String(status.verified),status.verifiedHash];
+   const restored=spawnSync(process.execPath,args,{encoding:"utf8"});expect(restored.status,restored.stderr).toBe(0);
+   const parsed=JSON.parse(await readFile(out,"utf8"));expect(parsed.records.filter((r:{id:string})=>r.id.startsWith("za-mem-"))).toHaveLength(70);
+   expect(parsed.records.find((r:{id:string})=>r.id==="za-doc").data.content).toBe("Version two");expect(parsed.records.find((r:{id:string})=>r.id==="za-task")).toBeUndefined();
+   expect(JSON.stringify(parsed)).toContain("Shared spec");expect(JSON.stringify(parsed)).not.toMatch(/SENTINEL|uc_abcdefgh/);expect(spawnSync(process.execPath,args).status).not.toBe(0);
+   await pgQuery("CREATE DATABASE unrift_archive_restore_fixture");
+   const local=new URL(process.env.DATABASE_URL!);local.pathname="/unrift_archive_restore_fixture";
+   const env={...process.env,DATABASE_URL:local.href}, stagingArgs=["scripts/restore-knowledge-staging.mjs",tmp,String(status.verified),status.verifiedHash];
+   const staged=spawnSync(process.execPath,stagingArgs,{env,encoding:"utf8",timeout:20000});expect(staged.status,staged.stderr).toBe(0);
+   const target=new Pool({connectionString:local.href});
+   try{
+    const project=await target.query("SELECT payload FROM workspace_entities WHERE entity_type='project' AND entity_id='za-shared'");
+    expect(project.rows[0].payload.specifications).toBe("Shared spec");expect(project.rows[0].payload.repoRefs).toEqual([]);
+    const shared=await target.query("SELECT payload FROM workspace_entities WHERE entity_type='document' AND entity_id='za-doc'");
+    expect(shared.rows[0].payload.content).toBe("Version two");
+    expect((await target.query("SELECT count(*)::int AS n FROM workspace_entities WHERE entity_id LIKE 'za-mem-%'")).rows[0].n).toBe(70);
+   }finally{await target.end();}
+   expect(spawnSync(process.execPath,stagingArgs,{env,timeout:20000}).status).not.toBe(0);
+   await writeFile(join(tmp,"segment-000000000001.json"),"{}");expect(spawnSync(process.execPath,[...args.slice(0,2),join(tmp,"bad.json"),...args.slice(3)]).status).not.toBe(0);
+  }finally{await rm(tmp,{recursive:true,force:true});}
+  const disable=await owner(req("disable"));expect(disable.status).toBe(200);expect((await pgQuery("SELECT encrypted_grant FROM knowledge_archive_state")).rows[0].encrypted_grant).toBeNull();
+  const calls=seen.length;expect((await tick(signed())).status).toBe(200);expect(seen.length).toBe(calls);
+  homeid="foreign-home";alias="foreign";expect((await owner(req("enable"))).status).toBe(409);homeid="fixture-home-id";alias=grant.alias;
+  expect((await owner(req("enable"))).status).toBe(200);
+  expect((await disconnect(req("disconnect"))).status).toBe(200);expect((await archiveStatus()).enabled).toBe(false);expect(remote.size).toBeGreaterThan(4);
+ },60000);
+});

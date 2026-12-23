@@ -1,3 +1,4 @@
+import { markedPrivate } from "@/lib/knowledge-archive/contract";
 import { redactSecrets, sha256Hex, slugify } from "@/lib/workspace/security";
 import type {
   ArtifactRecord,
@@ -150,6 +151,7 @@ export function normalizeIncomingEntity(
   const updatedAt = asIso(raw.updatedAt ?? raw.updated_at, createdAt);
   const version = typeof raw.version === "number" && Number.isFinite(raw.version) ? raw.version : 1;
 
+  const excludeFromArchive=markedPrivate(raw);
   let payload: Record<string, unknown>;
 
   if (canonicalType === "project") {
@@ -449,6 +451,7 @@ export function normalizeIncomingEntity(
     payload = { ...raw, id: entityId, updatedAt };
   }
 
+  if(excludeFromArchive)payload.localOnly=true; // Preserve privacy intent through canonical normalization.
   return {
     canonicalType,
     projectId,
