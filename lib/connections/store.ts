@@ -627,6 +627,27 @@ export class ConnectionsStore {
     return rawCode;
   }
 
+  private redirectUrisMatch(expected: string, actual: string): boolean {
+    if (expected === actual) return true;
+    try {
+      const a = new URL(expected);
+      const b = new URL(actual);
+      const isLoopback = (h: string) => h === "127.0.0.1" || h === "localhost";
+      return (
+        a.protocol === "http:" &&
+        b.protocol === "http:" &&
+        isLoopback(a.hostname) &&
+        isLoopback(b.hostname) &&
+        a.port === b.port &&
+        a.pathname === b.pathname &&
+        a.search === b.search &&
+        a.hash === b.hash
+      );
+    } catch {
+      return false;
+    }
+  }
+
   async exchangeOAuthCode(input: {
     code: string;
     clientId: string;
@@ -640,7 +661,7 @@ export class ConnectionsStore {
     if (!rec || rec.used || Date.parse(rec.expiresAt) <= Date.now()) {
       throw new WorkspaceError("UNAUTHORIZED", "Authorization code invalid or expired", 401);
     }
-    if (rec.clientId !== input.clientId || rec.redirectUri !== input.redirectUri) {
+    if (rec.clientId !== input.clientId || !this.redirectUrisMatch(rec.redirectUri, input.redirectUri)) {
       throw new WorkspaceError("UNAUTHORIZED", "OAuth client or redirect_uri mismatch", 401);
     }
     const derived = createHash("sha256").update(input.codeVerifier).digest("base64url");

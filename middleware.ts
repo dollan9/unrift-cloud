@@ -38,7 +38,7 @@ function isPublic(pathname: string, hasBearer: boolean): boolean {
 }
 
 export async function middleware(request: NextRequest) {
-  const { pathname, search } = request.nextUrl;
+  const { pathname } = request.nextUrl;
   const secret = process.env.SESSION_SECRET;
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   const session =
@@ -59,8 +59,9 @@ export async function middleware(request: NextRequest) {
         { status: 401, headers: { "Cache-Control": "no-store" } },
       );
     }
+    const rawUrl = new URL(request.url);
     const login = new URL("/login", request.url);
-    login.searchParams.set("next", `${pathname}${search}`);
+    login.searchParams.set("next", `${pathname}${rawUrl.search}`);
     return NextResponse.redirect(login);
   }
 
