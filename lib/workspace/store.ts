@@ -598,7 +598,7 @@ export class WorkspaceStore {
         handoffs: this.data.handoffs.length,
         assistants: this.data.assistants.length,
         pendingApprovals: this.data.approvals.filter((a) => a.status === "pending").length,
-        conflicts: this.data.syncConflicts.filter((c) => !c.resolved).length,
+        conflicts: this.data.syncConflicts.filter((c) => !c.resolved && !c.duplicateOf).length,
       },
       updatedAt: this.data.updatedAt,
       error: this.lastLoadError,
@@ -3913,9 +3913,9 @@ export class WorkspaceStore {
           seq:Number(r.seq),entityType:r.entity_type,entityId:r.entity_id,projectId:r.project_id,op:r.op,version:r.version,
           deviceId:r.device_id,clientMutationId:r.client_mutation_id ?? undefined,payload:r.payload,at:r.created_at.toISOString()
         }));
-        snapshot.syncConflicts=(await client.query("SELECT id,entity_id,entity_type,base_version,server_version,device_id,resolved,resolution,created_at FROM sync_conflicts WHERE workspace_id=$1 AND entity_type=ANY($2::text[]) ORDER BY created_at DESC",[ws,allowed])).rows.map(r=>({
+        snapshot.syncConflicts=(await client.query("SELECT id,entity_id,entity_type,base_version,server_version,device_id,resolved,resolution,duplicate_of,created_at FROM sync_conflicts WHERE workspace_id=$1 AND entity_type=ANY($2::text[]) ORDER BY created_at DESC",[ws,allowed])).rows.map(r=>({
           id:r.id,entityId:r.entity_id,entityType:r.entity_type,localVersion:r.base_version,remoteVersion:r.server_version,deviceId:r.device_id,
-          reason:"Concurrent update",resolved:r.resolved,resolution:r.resolution,createdAt:r.created_at.toISOString()
+          ...(r.duplicate_of?{duplicateOf:r.duplicate_of}:{}),reason:"Concurrent update",resolved:r.resolved,resolution:r.resolution,createdAt:r.created_at.toISOString()
         }));
         snapshot.events=(await client.query("SELECT * FROM workspace_events WHERE workspace_id=$1 ORDER BY at DESC",[ws])).rows.map(r=>({id:r.id,type:r.event_type,projectId:r.project_id,actorId:r.actor_id,payload:r.payload,at:r.at.toISOString()}));
         snapshot.auditLog=(await client.query("SELECT * FROM audit_log WHERE workspace_id=$1 ORDER BY at DESC",[ws])).rows.map(r=>({id:r.id,correlationId:r.correlation_id,actorId:r.actor_id,actorName:r.actor_name,action:r.action,resourceType:r.resource_type,resourceId:r.resource_id,projectId:r.project_id,outcome:r.outcome,detail:redactSecrets(r.detail),at:r.at.toISOString()}));

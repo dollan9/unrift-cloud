@@ -548,6 +548,7 @@ export interface SyncChange {
 }
 
 export interface SyncConflict {
+  duplicateOf?: string;
   id: string;
   entityType: string;
   entityId: string;

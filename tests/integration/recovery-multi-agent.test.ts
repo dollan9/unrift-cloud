@@ -99,6 +99,54 @@ suite("UNRIFT cross-provider canonical project workflow (isolated PostgreSQL)", 
     const cloud=await rest<KnowledgeDoc>(grant,"doc.create",{projectId,scope:"project",title:"Cloud\0title",content:text});expect((await rest<KnowledgeDoc>(grant,"doc.get",{id:cloud.id})).content).toBe(text);
     const refused=await push(request("/api/cloud-sync",{changes:[{entityType:"document",entityId:"bad\0identifier",projectId,payload:{content:"not stored"}}]},grant));expect(refused.status).toBe(400);
   });
+  it("returns durable per-mutation receipts, preserves explicit reviews, and permits partial-batch retry",async()=>{
+    resetWorkspaceStoreForTests(new WorkspaceStore({mode:"postgres",filePath:null}));
+    const conns=new ConnectionsStore({mode:"postgres",filePath:null});resetConnectionsStoreForTests(conns);
+    const grant=(await conns.createConnection({name:"Receipts desktop",category:"desktop",hostId:"unrift-desktop",method:"oauth",profile:"full_workspace"})).accessToken;
+    const project=await rest<Project>(grant,"project.create",{name:"Mixed batch fixture"});
+    const dev="receipt_"+randomBytes(5).toString("hex");
+    const up=async(changes:unknown[],code=200)=>{const r=await push(request("/api/cloud-sync",{deviceId:dev,changes},grant));const x=await r.json();expect(r.status,x.error).toBe(code);return x;};
+    const row=(i:number,side:string,baseVersion=0)=>({entityType:"document",entityId:dev+"d"+i,op:"upsert",projectId:project.id,baseVersion,contentHash:side+i,clientMutationId:side+i,payload:{title:"Synthetic "+i,content:side+i,updatedAt:"2026-01-01T00:00:00Z",createdAt:"2026-01-01T00:00:00Z"}});
+    await up(Array.from({length:13},(_,i)=>row(i,"remote")));
+    const batch=Array.from({length:200},(_,i)=>row(i,"offline"));
+    const first=await up(batch);
+    expect([first.receiptVersion,first.accepted,first.conflicts.length,first.mutationReceipts.length]).toEqual([1,187,13,200]);
+    const conflictIds=first.conflicts.map((c:{id:string})=>c.id);
+    // Simulate real pre-upgrade rows: accepted changes exist, dated conflicts exist, no receipts yet.
+    await pgQuery("DELETE FROM sync_mutation_receipts WHERE device_id=$1",[dev]);
+    for(let n=0;n<4;n++){
+      await pgQuery(`INSERT INTO sync_conflicts(id,workspace_id,entity_type,entity_id,device_id,base_version,server_version,client_payload,server_payload,client_payload_exact,server_payload_exact,created_at)
+        SELECT id||$2,workspace_id,entity_type,entity_id,device_id,base_version,server_version,client_payload,server_payload,client_payload_exact,server_payload_exact,created_at+interval '1 second'
+        FROM sync_conflicts WHERE id=ANY($1::text[])`,[conflictIds,"x"+n]);
+    }
+    await pgQuery(readFileSync("migrations/011_sync_mutation_receipts.sql","utf8").match(/WITH groups AS[\s\S]*?g.original<>g.id;/)![0]);
+    expect((await pgQuery("SELECT count(*)::int n,count(*) FILTER (WHERE duplicate_of IS NULL)::int canonical,count(*) FILTER (WHERE resolved)::int resolved FROM sync_conflicts WHERE device_id=$1",[dev])).rows[0]).toEqual({n:65,canonical:13,resolved:0});
+    for(let attempt=0;attempt<5;attempt++){
+      const retry=await up(batch);
+      expect([retry.accepted,retry.skippedDuplicate,retry.conflicts.length,retry.currentSeq]).toEqual([0,187,13,first.currentSeq]);
+      expect(retry.mutationReceipts.map((r:{clientMutationId:string})=>r.clientMutationId)).toEqual(batch.map(c=>c.clientMutationId));
+      expect(retry.conflicts.map((c:{id:string})=>c.id)).toEqual(conflictIds);
+      expect(retry.mutationReceipts[0]).toMatchObject({status:"conflict",entityId:batch[0]!.entityId,contentHash:"offline0",serverVersion:1,conflictId:conflictIds[0],conflictResolved:false});
+      expect(retry.mutationReceipts[13]).toMatchObject({status:"duplicate",serverVersion:1});
+    }
+    // A subsequent server edit never mutates the original conflict pair or accepted receipt.
+    await up([row(0,"later",1),row(13,"later",1)]);
+    const after=await up([batch[0],batch[13]]);
+    expect(after.mutationReceipts.map((r:{status:string;serverVersion:number})=>[r.status,r.serverVersion])).toEqual([["conflict",1],["duplicate",1]]);
+    expect(after.conflicts[0].id).toBe(conflictIds[0]);
+    const changed={...batch[0]!,payload:{content:"different content with reused ID"}};
+    await up([row(300,"must_rollback"),changed],409);
+    expect((await pgQuery("SELECT count(*)::int n FROM workspace_entities WHERE entity_id=$1",[dev+"d300"])).rows[0].n).toBe(0);
+    const newer=await up([row(0,"different local edit")]);expect(newer.conflicts[0].id).not.toBe(conflictIds[0]);
+    const same=await up([{...row(13,"later",1),clientMutationId:"another-same-content"}]);
+    expect(same.mutationReceipts[0]).toMatchObject({status:"duplicate",serverVersion:2});
+    await up([row(13,"laterAgain",2)]);
+    expect((await up([{...row(13,"later",1),clientMutationId:"another-same-content"}])).mutationReceipts[0]).toMatchObject({status:"duplicate",serverVersion:2});
+    // An explicit prior human review remains a conflict receipt, never misreported as an accepted upload.
+    await pgQuery("UPDATE sync_conflicts SET resolved=true,resolution='keep_server' WHERE id=$1",[conflictIds[0]]);
+    expect((await up([batch[0]])).mutationReceipts[0]).toMatchObject({status:"conflict",conflictResolved:true,conflictId:conflictIds[0]});
+    expect((await pgQuery("SELECT count(*)::int n FROM sync_conflicts WHERE device_id=$1",[dev])).rows[0].n).toBe(66);
+  });
   afterAll(async ()=> {
     resetConnectionsStoreForTests();
     resetWorkspaceStoreForTests();

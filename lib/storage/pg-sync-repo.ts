@@ -50,6 +50,11 @@ function sha256Json(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value ?? {})).digest("hex");
 }
 
+type MutationReceipt = {clientMutationId:string;entityType:string;entityId:string;op:string;baseVersion:number;contentHash:string;status:"accepted"|"duplicate"|"conflict";serverVersion:number;conflictId?:string;conflictResolved?:boolean};
+function requestDigest(value:unknown){
+  return createHash("sha256").update(JSON.stringify(value,(_k,v)=>v && typeof v==="object"&&!Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)).digest("hex");
+}
 function makeId(prefix: string): string {
   return `${prefix}_${randomBytes(6).toString("hex")}`;
 }
@@ -536,6 +541,7 @@ export async function pgResolveConflict(
     const row = res.rows[0];
     if (!row) throw new WorkspaceError("NOT_FOUND", `Conflict not found: ${id}`, 404);
 
+    if ((row as {duplicate_of?:string}).duplicate_of) throw new WorkspaceError("CONFLICT","This entry is an exact replay. Review the original conflict instead.",409);
     if (row.resolved) throw new WorkspaceError("CONFLICT","This conflict is already resolved.",409);
     if (resolution === "merged") throw new WorkspaceError("VALIDATION","Save the explicit merged entity using its current version first.",400);
     if (resolution === "accept_client" && row.client_payload) {
@@ -591,7 +597,7 @@ export async function pgGetWorkspaceMeta(workspaceId = DEFAULT_WORKSPACE_ID) {
       [workspaceId],
     ),
     pgQuery<{ cnt: string }>(
-      `SELECT COUNT(*)::text AS cnt FROM sync_conflicts WHERE workspace_id = $1 AND resolved = FALSE`,
+      `SELECT COUNT(*)::text AS cnt FROM sync_conflicts WHERE workspace_id = $1 AND resolved = FALSE AND duplicate_of IS NULL`,
       [workspaceId],
     ),
     pgQuery<{ cnt: string }>(
@@ -692,6 +698,8 @@ export async function pgPushSyncChanges(input: {
 }): Promise<{
   accepted: number;
   skippedDuplicate: number;
+  receiptVersion: 1;
+  mutationReceipts: MutationReceipt[];
   conflicts: SyncConflict[];
   currentSeq: number;
 }> {
@@ -704,6 +712,17 @@ export async function pgPushSyncChanges(input: {
     const conflicts: SyncConflict[] = [];
     const now = new Date().toISOString();
 
+    const mutationReceipts:MutationReceipt[]=[];
+    const pending:{mutation:string;digest:string;version:number;conflict:string|null}[]=[];
+    const ids=input.changes.map(c=>c.clientMutationId).filter((m):m is string=>typeof m==="string"&&!!m.trim());
+    if(ids.some(m=>m!==m.trim()||m.length>160)||new Set(ids).size!==ids.length)
+      throw new WorkspaceError("INVALID_MUTATION_ID","Mutation IDs must be unique within a request and at most 160 characters.",400);
+    for(const id of ids) requirePgIdentifier(id,"clientMutationId");
+    const prior=new Map((ids.length?(await client.query(
+      `SELECT r.mutation_id,r.request_digest,r.server_version,r.conflict_id,c.resolved,c.resolution,c.created_at
+       FROM sync_mutation_receipts r LEFT JOIN sync_conflicts c ON c.id=r.conflict_id
+       WHERE r.workspace_id=$1 AND r.device_id=$2 AND r.mutation_id=ANY($3::text[])`,[wsId,deviceId,ids])).rows:[])
+      .map(row=>[String(row.mutation_id),row]));
     for (const raw of input.changes) {
       const rawType = String(raw.entityType ?? "").trim().slice(0, 64);
       const entityId = String(raw.entityId ?? "").trim().slice(0, 200);
@@ -739,17 +758,38 @@ export async function pgPushSyncChanges(input: {
           : null;
 
       for(const [key,val] of Object.entries({entityType,entityId,projectId,deviceId,clientMutationId,contentHash}))requirePgIdentifier(val,key);
-      // Idempotency guard via client_mutation_id
+      const digest=clientMutationId?requestDigest([rawType,entityId,projectId,op,baseVersion,raw.contentHash||"",rawPayload]):"";
+      const receipt=(status:MutationReceipt["status"],serverVersion:number,conflictId?:string,conflictResolved?:boolean)=>{
+        if(clientMutationId)mutationReceipts.push({clientMutationId,entityType:rawType,entityId,op,baseVersion,
+          contentHash:raw.contentHash||"",status,serverVersion,...(conflictId?{conflictId,conflictResolved:Boolean(conflictResolved)}:{})});
+      };
+      const remember=(version:number,conflict:string|null=null)=>{
+        if(clientMutationId)pending.push({mutation:clientMutationId,digest,version,conflict});
+      };
+      const addConflict=(id:string,v:number,createdAt:string,resolved=false,resolution:SyncConflict["resolution"]=null)=>{
+        conflicts.push({id,entityType,entityId,localVersion:baseVersion,remoteVersion:v,deviceId,
+          reason:`Client baseVersion ${baseVersion} differs from server version ${v}`,resolved,resolution,createdAt});
+        receipt("conflict",v,id,resolved);
+      };
       if (clientMutationId) {
-        const dup = await client.query<{ seq: string }>(
-          `SELECT seq FROM sync_changes
-           WHERE workspace_id = $1 AND device_id = $2 AND client_mutation_id = $3
-           LIMIT 1`,
-          [wsId, deviceId, clientMutationId],
-        );
-        if (dup.rowCount && dup.rowCount > 0) {
-          skippedDuplicate += 1;
+        const previous=prior.get(clientMutationId);
+        if(previous){
+          if(previous.request_digest!==digest)throw new WorkspaceError("MUTATION_ID_REUSED","Mutation ID already belongs to different content.",409);
+          if(previous.conflict_id)addConflict(previous.conflict_id,previous.server_version,toIso(previous.created_at),previous.resolved,previous.resolution);
+          else {skippedDuplicate++;receipt("duplicate",previous.server_version);}
           continue;
+        }
+        // Already committed using the pre-receipt protocol. Never reinterpret that old
+        // acknowledgment against today's entity (it may have changed again).
+        const old=(await client.query(
+          `SELECT entity_type,entity_id,project_id,op,version,content_hash FROM sync_changes
+           WHERE workspace_id=$1 AND device_id=$2 AND client_mutation_id=$3 LIMIT 1`,
+          [wsId,deviceId,clientMutationId])).rows[0];
+        if(old){
+          if(old.entity_type!==entityType || old.entity_id!==entityId || old.project_id!==projectId || old.op!==op || old.version!==baseVersion+1
+             || !raw.contentHash || old.content_hash!==raw.contentHash)
+            throw new WorkspaceError("MUTATION_ID_REUSED","The legacy mutation cannot be verified against this request.",409);
+          skippedDuplicate++;remember(old.version);receipt("duplicate",old.version);continue;
         }
       }
 
@@ -771,12 +811,23 @@ export async function pgPushSyncChanges(input: {
       if (existing) {
         // Exact same content hash & delete flag -> idempotent no-op
         if (existing.content_hash === contentHash && existing.deleted === (op === "delete")) {
-          skippedDuplicate += 1;
+          skippedDuplicate += 1;remember(existing.version);receipt("duplicate",existing.version);
           continue;
         }
         // Real conflict when client edited an older version
         if (baseVersion !== existing.version) {
           const local=pgPayload(payload), remote=pgPayload(existing.payload);
+          const match=(await client.query(
+            `SELECT id,created_at FROM sync_conflicts WHERE workspace_id=$1 AND entity_type=$2 AND entity_id=$3
+              AND device_id=$4 AND base_version=$5 AND server_version=$6 AND resolved=FALSE AND duplicate_of IS NULL
+              AND NOT EXISTS(SELECT 1 FROM sync_mutation_receipts r WHERE r.conflict_id=sync_conflicts.id)
+              AND client_payload=$7::jsonb AND server_payload=$8::jsonb
+              AND client_payload_exact::text IS NOT DISTINCT FROM $9 AND server_payload_exact::text IS NOT DISTINCT FROM $10
+              ORDER BY created_at,id LIMIT 1`,
+            [wsId,entityType,entityId,deviceId,baseVersion,existing.version,local.indexed,remote.indexed,local.exact,remote.exact])).rows[0];
+          if(match){
+            remember(existing.version,match.id);addConflict(match.id,existing.version,toIso(match.created_at));continue;
+          }
           const conflictId = makeId("cnf");
           const at = new Date().toISOString();
           await client.query(
@@ -794,18 +845,7 @@ export async function pgPushSyncChanges(input: {
               local.indexed,remote.indexed,at,local.exact,remote.exact,
             ],
           );
-          conflicts.push({
-            id: conflictId,
-            entityType,
-            entityId,
-            localVersion: baseVersion,
-            remoteVersion: existing.version,
-            deviceId,
-            reason: `Client baseVersion ${baseVersion} < server version ${existing.version}`,
-            resolved: false,
-            resolution: null,
-            createdAt: at,
-          });
+          remember(existing.version,conflictId);addConflict(conflictId,existing.version,at);
           continue;
         }
       }
@@ -884,8 +924,12 @@ export async function pgPushSyncChanges(input: {
           stored.indexed,stored.exact,
         ],
       );
-      accepted += 1;
+      accepted += 1;remember(nextVersion);receipt("accepted",nextVersion);
     }
+    if(pending.length)await client.query(
+      `INSERT INTO sync_mutation_receipts(workspace_id,device_id,mutation_id,request_digest,server_version,conflict_id)
+       SELECT $1,$2,mutation,digest,version,conflict FROM jsonb_to_recordset($3::jsonb)
+         AS r(mutation text,digest text,version integer,conflict text)`,[wsId,deviceId,JSON.stringify(pending)]);
 
     const seqRes = await client.query<{ current_seq: string }>(
       `SELECT COALESCE(MAX(seq), 0) AS current_seq FROM sync_changes WHERE workspace_id = $1`,
@@ -897,7 +941,7 @@ export async function pgPushSyncChanges(input: {
       [wsId, currentSeq],
     );
 
-    return { accepted, skippedDuplicate, conflicts, currentSeq };
+    return { accepted, skippedDuplicate, conflicts, currentSeq, receiptVersion:1, mutationReceipts };
   }, wsId);
 }
 
@@ -994,7 +1038,7 @@ export async function pgPullSyncChanges(input: {
       `SELECT id, entity_type, entity_id, device_id, base_version, server_version,
               resolved, resolution, created_at
        FROM sync_conflicts
-       WHERE workspace_id = $1 AND resolved = FALSE
+       WHERE workspace_id = $1 AND resolved = FALSE AND duplicate_of IS NULL
        ORDER BY created_at DESC
        LIMIT 100`,
       [wsId],
