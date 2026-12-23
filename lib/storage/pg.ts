@@ -35,12 +35,26 @@ export function getPgPool(): Pool {
     g.__unriftPgMigrated = undefined;
   }
   const isLocal = /localhost|127\.0\.0\.1/.test(connectionString);
+  const isSupabasePooler = /\.pooler\.supabase\.com|\.supabase\.co/i.test(connectionString);
+  const customCa = process.env.PG_SSL_CA?.trim();
+  const ssl = isLocal
+    ? undefined
+    : customCa
+      ? { ca: customCa, rejectUnauthorized: true }
+      : {
+          rejectUnauthorized:
+            process.env.PG_SSL_REJECT_UNAUTHORIZED === "1"
+              ? true
+              : process.env.PG_SSL_REJECT_UNAUTHORIZED === "0" || isSupabasePooler
+                ? false
+                : true,
+        };
   const pool = new Pool({
     connectionString,
     max: process.env.VERCEL ? 4 : 12,
     idleTimeoutMillis: 15_000,
     connectionTimeoutMillis: 8_000,
-    ssl: isLocal ? undefined : { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== "0" },
+    ssl,
   });
   pool.on("error", () => {
     // Individual queries surface errors explicitly; avoid unhandled process crashes.
@@ -70,16 +84,18 @@ export async function ensurePgMigrated(): Promise<void> {
 
     const client = await pool.connect();
     try {
-      // Ensure schema_migrations exists before checking applied versions.
-      await client.query(`
-        CREATE TABLE IF NOT EXISTS schema_migrations (
-          version TEXT PRIMARY KEY,
-          applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `);
-      // Serialize concurrent cold-start migrations across multiple serverless instances.
-      await client.query("SELECT pg_advisory_lock(88421001)");
+      // Run migration check + DDL inside a single transaction using transaction-scoped advisory lock
+      // (100% compatible with PgBouncer / Supavisor transaction pooling on port 6543).
+      await client.query("BEGIN");
       try {
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS schema_migrations (
+            version TEXT PRIMARY KEY,
+            applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        await client.query("SELECT pg_advisory_xact_lock(88421001)");
+
         const appliedRes = await client.query<{ version: string }>(
           "SELECT version FROM schema_migrations",
         );
@@ -89,22 +105,17 @@ export async function ensurePgMigrated(): Promise<void> {
           const version = file.replace(/\.sql$/i, "");
           if (applied.has(version)) continue;
           const ddl = await readFile(join(migrationsDir, file), "utf8");
-          await client.query("BEGIN");
-          try {
-            await client.query(ddl);
-            await client.query(
-              "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING",
-              [version],
-            );
-            await client.query("COMMIT");
-            applied.add(version);
-          } catch (inner) {
-            await client.query("ROLLBACK").catch(() => undefined);
-            throw inner;
-          }
+          await client.query(ddl);
+          await client.query(
+            "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING",
+            [version],
+          );
+          applied.add(version);
         }
-      } finally {
-        await client.query("SELECT pg_advisory_unlock(88421001)").catch(() => undefined);
+        await client.query("COMMIT");
+      } catch (inner) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw inner;
       }
     } catch (err) {
       g.__unriftPgMigrated = undefined;
