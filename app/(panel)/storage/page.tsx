@@ -1,3 +1,4 @@
+import { HiDriveStorageOverview } from "@/components/storage/HiDriveStorage";
 import { StorageDisconnected } from "@/components/storage/StorageDisconnected";
 import { StorageView } from "@/components/storage/StorageView";
 import { LoadError } from "@/components/ui/LoadError";
@@ -61,9 +62,12 @@ export default async function StoragePage() {
           {health.mode === "mock" ? <span className="badge">Mock</span> : null}
         </PageHeader>
         <div className="page-body">
+          <HiDriveStorageOverview />
+          <details className="ws-card details legacy-storage-details"><summary>VPS / legacy adapter storage</summary><div className="details-body">
+          <p className="meta" style={{marginBottom:14}}>Separate adapter filesystem, explorer, backups and integrity controls. This is not your HiDrive plan.</p>
           {health.status === "connected" ? (
             <LoadError
-              title="Storage could not be loaded"
+              title="Legacy adapter storage could not be loaded"
               lead="The adapter is connected, but the storage summary failed."
               message={loadError}
               retryHref="/storage"
@@ -71,6 +75,7 @@ export default async function StoragePage() {
           ) : (
             <StorageDisconnected health={health} />
           )}
+          </div></details>
         </div>
       </>
     );
@@ -82,11 +87,15 @@ export default async function StoragePage() {
         {health.mode === "mock" ? <span className="badge">Mock</span> : null}
       </PageHeader>
       <div className="page-body">
+          <HiDriveStorageOverview />
+          <details className="ws-card details legacy-storage-details"><summary>VPS / legacy adapter storage</summary><div className="details-body">
+          <p className="meta" style={{marginBottom:14}}>Separate adapter filesystem, explorer, backups and integrity controls. This is not your HiDrive plan.</p>
         <StorageView
           summary={summary}
           timezone={timezone}
           alertThresholdPct={policy?.alertThresholdPct ?? null}
         />
+        </div></details>
       </div>
     </>
   );

@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { getAdapter } from "@/lib/adapter";
 import { swrFetch } from "@/lib/adapter/cache";
 import { appTimezone } from "@/lib/auth/config";
-import { formatBytes } from "@/lib/format/bytes";
+import { HiDriveStorageKpi } from "@/components/storage/HiDriveStorage";
 import { formatDayLabel, formatTime, todayKey } from "@/lib/format/time";
 import { getWorkspaceStore } from "@/lib/workspace";
 import { getSystemHealth } from "@/lib/workspace/health";
@@ -133,21 +133,7 @@ export default async function HomePage() {
             <span className="ws-kpi-value">{pendingApprovals.length}</span>
             <span className="ws-kpi-sub">{handoffs.length} handoffs recorded</span>
           </Link>
-          <Link href="/storage" className="ws-kpi" style={{ textDecoration: "none" }}>
-            <span className="ws-kpi-label">Cloud storage <Icon name="drive" size={13} /></span>
-            <span className="ws-kpi-value">
-              {adapterData.overview?.storage
-                ? formatBytes(adapterData.overview.storage.usedBytes, 1)
-                : "—"}
-            </span>
-            <span className="ws-kpi-sub">
-              {adapterData.overview?.storage
-                ? `of ${formatBytes(adapterData.overview.storage.totalBytes, 0)}`
-                : adapterData.error
-                  ? "Storage unavailable"
-                  : "Not connected"}
-            </span>
-          </Link>
+          <HiDriveStorageKpi />
         </div>
 
         <div className="ws-grid-2" style={{ marginBottom: 14 }}>

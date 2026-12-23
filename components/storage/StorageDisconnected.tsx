@@ -11,7 +11,7 @@ export function StorageDisconnected({ health }: { health: AdapterHealth }) {
       <span className="empty-glyph">
         <Icon name="storage" size={18} />
       </span>
-      <h2>Storage isn&rsquo;t connected</h2>
+      <h2>Legacy adapter isn&rsquo;t connected</h2>
       <p className="empty-lead">Connect the Unrift adapter to browse capacity and backups.</p>
       <div className="empty-actions">
         <Link href="/settings#connection" className="btn btn-primary">

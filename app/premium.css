@@ -311,3 +311,17 @@ a.ws-kpi:hover, .mkt-card:hover, .agt-card:hover, .ws-issue-card:hover { box-sha
 .ws-grid { grid-template-columns: minmax(0, 1fr); }
 .ws-card, .ws-grid > *, .ws-grid-2 > *, .ws-grid-3 > *, .ws-grid-4 > * { min-width: 0; }
 .ws-card code, .mkt-advanced code { overflow-wrap: anywhere; }
+
+/* Distinguish provider-account capacity from the legacy adapter filesystem. */
+.hidrive-storage-card { margin-bottom: 20px; }
+.hidrive-storage-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px; padding-top: 12px; }
+.hidrive-storage-quota .meter { margin: 14px 0 8px; }
+.hidrive-storage-archive { border-inline-start: 1px solid var(--border-faint); padding-inline-start: 24px; }
+.hidrive-storage-grid p { margin: 0 0 10px; }
+.hidrive-storage-archive .pill { margin-bottom: 12px; }
+@media (max-width: 700px) { .hidrive-storage-grid { grid-template-columns: 1fr; gap: 16px; } .hidrive-storage-archive { border-inline-start: 0; border-top: 1px solid var(--border-faint); padding-inline-start: 0; padding-top: 16px; } }
+.legacy-storage-details > summary { font-size: 15px; font-weight: 600; cursor: pointer; }
+.legacy-storage-details > .details-body { padding-top: 16px; }
+.hidrive-storage-card .meta { font-size: 13px; line-height: 1.5; }
+.hidrive-storage-quota .storage-capacity-value span { font-size: 17px; color: var(--text-secondary); font-weight: 500; }
+.hidrive-storage-quota .details > summary { font-size: 13px; }

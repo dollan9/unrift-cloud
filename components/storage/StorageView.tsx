@@ -792,7 +792,7 @@ export function StorageView({
       <section className="storage-overview">
         <div className="storage-capacity">
           <div className="storage-capacity-top">
-            <span className="metric-label">Used</span>
+            <span className="metric-label">Legacy adapter used</span>
             <span className="storage-capacity-meta">
               {usedPct}% · {formatBytes(summary.freeBytes, 1)} free
             </span>
