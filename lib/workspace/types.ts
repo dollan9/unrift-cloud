@@ -545,6 +545,83 @@ export interface ComponentHealth {
   checkedAt: string;
 }
 
+export type ConnectionCategory = "desktop" | "web" | "agent" | "custom";
+export type ConnectionMethod =
+  | "remote-mcp"
+  | "local-mcp"
+  | "oauth"
+  | "api"
+  | "cli"
+  | "plugin"
+  | "sdk"
+  | "custom";
+export type PermissionProfile =
+  | "readonly"
+  | "collaborator"
+  | "full_workspace"
+  | "custom";
+
+export type ConnectionState =
+  | "registered"
+  | "authorized"
+  | "connected"
+  | "available"
+  | "running"
+  | "waiting"
+  | "blocked"
+  | "disconnected"
+  | "revoked"
+  | "unknown";
+
+export interface ConnectionRecord {
+  id: string;
+  assistantId: string;
+  name: string;
+  category: ConnectionCategory;
+  hostId: string;
+  hostLabel: string;
+  method: ConnectionMethod;
+  profile: PermissionProfile;
+  scopes: string[];
+  /** null means all authorized projects. */
+  allowedProjectIds: string[] | null;
+  status: ConnectionState;
+  tokenHash: string | null;
+  tokenPrefix: string | null;
+  refreshTokenHash: string | null;
+  tokenExpiresAt: string | null;
+  lastUsedAt: string | null;
+  lastOp: string | null;
+  lastLatencyMs: number | null;
+  requestCount: number;
+  errorCount: number;
+  lastError: string | null;
+  enabled: boolean;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OAuthClientRecord {
+  clientId: string;
+  clientName: string;
+  redirectUris: string[];
+  grantTypes: string[];
+  createdAt: string;
+}
+
+export interface OAuthAuthCodeRecord {
+  codeHash: string;
+  clientId: string;
+  connectionId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  codeChallengeMethod: "S256";
+  scopes: string[];
+  expiresAt: string;
+  used: boolean;
+}
+
 export interface WorkspaceStateData {
   schemaVersion: number;
   syncSeq: number;
@@ -568,6 +645,9 @@ export interface WorkspaceStateData {
   syncConflicts: SyncConflict[];
   events: WorkspaceEvent[];
   savedSearches: string[];
+  connections?: ConnectionRecord[];
+  oauthClients?: OAuthClientRecord[];
+  oauthCodes?: OAuthAuthCodeRecord[];
   updatedAt: string;
 }
 

@@ -7,6 +7,16 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/login",
   "/api/auth/signup",
   "/api/auth/signup/verify",
+  // Machine-facing routes authenticate via Bearer integration tokens or OAuth/PKCE inside each handler.
+  "/api/mcp",
+  "/api/gateway/search",
+  "/api/gateway/execute",
+  "/api/gateway/openapi.json",
+  "/api/oauth/register",
+  "/api/oauth/token",
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-protected-resource",
+  "/.well-known/mcp",
 ]);
 
 function isPublic(pathname: string): boolean {

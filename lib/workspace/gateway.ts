@@ -1,47 +1,108 @@
+import { assertScope } from "./security";
 import type { WorkspaceStore } from "./store";
-import type { Principal, TaskStatus } from "./types";
+import type { IntelligenceKind, Priority, Principal, TaskStatus } from "./types";
 import { WorkspaceError } from "./types";
 
 export interface GatewayCapability {
   op: string;
-  category: "projects" | "tasks" | "continuity" | "knowledge" | "channels" | "system";
+  category:
+    | "workspace"
+    | "projects"
+    | "tasks"
+    | "continuity"
+    | "knowledge"
+    | "databases"
+    | "channels"
+    | "files"
+    | "automations"
+    | "insights"
+    | "sync"
+    | "system";
   scope: string;
   summary: string;
   inputHint: string;
+  schema: Record<string, unknown>;
 }
 
 export const GATEWAY_CAPABILITIES: GatewayCapability[] = [
-  { op: "project.list", category: "projects", scope: "project:read", summary: "List authorized projects", inputHint: "{ includeArchived?: boolean }" },
-  { op: "project.create", category: "projects", scope: "project:write", summary: "Create a project with dedicated channel", inputHint: "{ name, description?, objective?, requirements? }" },
-  { op: "project.context", category: "continuity", scope: "project:read", summary: "Retrieve compact project continuation context bundle", inputHint: "{ projectId }" },
-  { op: "task.list", category: "tasks", scope: "project:read", summary: "List tasks filtered by project, status, priority, or search", inputHint: "{ projectId?, status?, search? }" },
-  { op: "task.create", category: "tasks", scope: "project:write", summary: "Create a task with acceptance criteria", inputHint: "{ projectId, title, description?, priority?, acceptanceCriteria? }" },
-  { op: "task.claim", category: "tasks", scope: "task:claim", summary: "Acquire an exclusive lease to work on a task", inputHint: "{ taskId, assistantId, assistantName, leaseMs? }" },
-  { op: "task.update", category: "tasks", scope: "project:write", summary: "Update task state (validates lease token & version)", inputHint: "{ taskId, status?, leaseToken?, expectedVersion? }" },
-  { op: "task.evidence", category: "tasks", scope: "project:write", summary: "Record passing/failing verification evidence on a task", inputHint: "{ taskId, summary, commands?, passed }" },
-  { op: "checkpoint.create", category: "continuity", scope: "project:write", summary: "Save a project checkpoint snapshot", inputHint: "{ projectId, label, summary, commitSha?, branch?, verificationPassed? }" },
-  { op: "handoff.create", category: "continuity", scope: "project:write", summary: "Create a structured cross-assistant handoff record", inputHint: "{ projectId, sourceAssistant, currentState, completedActions, nextSteps, ... }" },
-  { op: "handoff.latest", category: "continuity", scope: "project:read", summary: "Fetch the latest handoff(s) for a project", inputHint: "{ projectId }" },
-  { op: "knowledge.search", category: "knowledge", scope: "knowledge:read", summary: "Search docs, memories, rules, skills, decisions, and handoffs", inputHint: "{ query, projectId?, types?, limit? }" },
-  { op: "knowledge.contribute", category: "knowledge", scope: "knowledge:write", summary: "Save verified intelligence (memory/lesson/mistake/solution/decision/rule/skill)", inputHint: "{ kind, title, content, scope?, projectId?, verification?, preventionFix? }" },
-  { op: "knowledge.supersede", category: "knowledge", scope: "knowledge:write", summary: "Correct and supersede an existing intelligence record", inputHint: "{ priorId, content, title?, verification? }" },
-  { op: "rules.list", category: "knowledge", scope: "knowledge:read", summary: "List active rules for global or project scope", inputHint: "{ projectId? }" },
-  { op: "skills.list", category: "knowledge", scope: "knowledge:read", summary: "List verified reusable skills", inputHint: "{ projectId? }" },
-  { op: "channel.list", category: "channels", scope: "channel:read", summary: "List accessible channels", inputHint: "{}" },
-  { op: "channel.post", category: "channels", scope: "channel:write", summary: "Post a structured message to a channel (supports clientEventId dedup)", inputHint: "{ channelId, body, kind?, clientEventId?, threadRootId? }" },
-  { op: "channel.messages", category: "channels", scope: "channel:read", summary: "Read messages in a channel", inputHint: "{ channelId }" },
-  { op: "approval.request", category: "system", scope: "project:write", summary: "Request human approval for a consequential action", inputHint: "{ title, rationale, action, riskLevel?, projectId? }" },
-  { op: "artifact.register", category: "projects", scope: "project:write", summary: "Register a file, build artifact, or repository reference", inputHint: "{ projectId, name, location, pathOrUrl, checksum?, branch?, commitSha? }" },
-  { op: "diagnostics", category: "system", scope: "project:read", summary: "Inspect workspace store health, sync cursor, and counts", inputHint: "{}" },
+  // Workspace
+  { op: "workspace.overview", category: "workspace", scope: "project:read", summary: "Compact overview of projects, tasks, approvals, intelligence, and sync state", inputHint: "{}", schema: { type: "object", properties: {} } },
+  { op: "workspace.search", category: "workspace", scope: "knowledge:read", summary: "Full-text search across projects, tasks, docs, memories, rules, skills, messages, handoffs", inputHint: "{ query, projectId?, types?, limit? }", schema: { type: "object", required: ["query"], properties: { query: { type: "string" }, projectId: { type: "string" }, types: { type: "array", items: { type: "string" } }, limit: { type: "number" } } } },
+  // Projects & milestones
+  { op: "project.list", category: "projects", scope: "project:read", summary: "List all authorized projects", inputHint: "{ includeArchived?: boolean }", schema: { type: "object", properties: { includeArchived: { type: "boolean" } } } },
+  { op: "project.get", category: "projects", scope: "project:read", summary: "Get project details by ID or slug", inputHint: "{ projectId }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" } } } },
+  { op: "project.create", category: "projects", scope: "project:write", summary: "Create a project with dedicated coordination channel", inputHint: "{ name, description?, objective?, requirements?, priority? }", schema: { type: "object", required: ["name"], properties: { name: { type: "string" }, description: { type: "string" }, objective: { type: "string" }, requirements: { type: "array", items: { type: "string" } }, specifications: { type: "string" }, priority: { type: "string" } } } },
+  { op: "project.update", category: "projects", scope: "project:write", summary: "Update project metadata, specs, requirements, or status", inputHint: "{ projectId, ...fields, expectedVersion? }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" }, name: { type: "string" }, description: { type: "string" }, objective: { type: "string" }, specifications: { type: "string" }, requirements: { type: "array", items: { type: "string" } }, status: { type: "string" }, priority: { type: "string" }, expectedVersion: { type: "number" } } } },
+  { op: "project.archive", category: "projects", scope: "project:write", summary: "Archive or restore a project", inputHint: "{ projectId, archived?: boolean }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" }, archived: { type: "boolean" } } } },
+  { op: "project.context", category: "continuity", scope: "project:read", summary: "Bootstrap compact project continuation bundle", inputHint: "{ projectId }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" } } } },
+  { op: "milestone.list", category: "projects", scope: "project:read", summary: "List milestones for a project or workspace", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { op: "milestone.create", category: "projects", scope: "project:write", summary: "Create a project milestone", inputHint: "{ projectId, title, description?, dueDate? }", schema: { type: "object", required: ["projectId", "title"], properties: { projectId: { type: "string" }, title: { type: "string" }, description: { type: "string" }, dueDate: { type: "string" } } } },
+  // Tasks
+  { op: "task.list", category: "tasks", scope: "task:read", summary: "List tasks filtered by project, status, priority, or search", inputHint: "{ projectId?, status?, priority?, search? }", schema: { type: "object", properties: { projectId: { type: "string" }, status: { type: "string" }, priority: { type: "string" }, search: { type: "string" } } } },
+  { op: "task.get", category: "tasks", scope: "task:read", summary: "Get a task by ID or key (e.g. PROJ-1)", inputHint: "{ taskId }", schema: { type: "object", required: ["taskId"], properties: { taskId: { type: "string" } } } },
+  { op: "task.create", category: "tasks", scope: "task:write", summary: "Create a task with acceptance criteria and dependencies", inputHint: "{ projectId, title, description?, priority?, dueDate?, acceptanceCriteria?, dependencyIds? }", schema: { type: "object", required: ["projectId", "title"], properties: { projectId: { type: "string" }, title: { type: "string" }, description: { type: "string" }, priority: { type: "string" }, dueDate: { type: "string" }, acceptanceCriteria: { type: "array", items: { type: "string" } }, dependencyIds: { type: "array", items: { type: "string" } } } } },
+  { op: "task.update", category: "tasks", scope: "task:write", summary: "Update task state (validates leaseToken, version & evidence gate)", inputHint: "{ taskId, status?, blockerReason?, leaseToken?, expectedVersion? }", schema: { type: "object", required: ["taskId"], properties: { taskId: { type: "string" }, title: { type: "string" }, description: { type: "string" }, status: { type: "string" }, priority: { type: "string" }, blockerReason: { type: "string" }, leaseToken: { type: "string" }, expectedVersion: { type: "number" } } } },
+  { op: "task.claim", category: "tasks", scope: "task:claim", summary: "Acquire an exclusive lease to work on a task", inputHint: "{ taskId, assistantId?, assistantName?, leaseMs? }", schema: { type: "object", required: ["taskId"], properties: { taskId: { type: "string" }, assistantId: { type: "string" }, assistantName: { type: "string" }, leaseMs: { type: "number" } } } },
+  { op: "task.heartbeat", category: "tasks", scope: "task:claim", summary: "Renew an active task lease", inputHint: "{ taskId, leaseToken, extendMs? }", schema: { type: "object", required: ["taskId", "leaseToken"], properties: { taskId: { type: "string" }, leaseToken: { type: "string" }, extendMs: { type: "number" } } } },
+  { op: "task.release", category: "tasks", scope: "task:claim", summary: "Release a task lease", inputHint: "{ taskId }", schema: { type: "object", required: ["taskId"], properties: { taskId: { type: "string" } } } },
+  { op: "task.comment", category: "tasks", scope: "task:write", summary: "Post a comment on a task", inputHint: "{ taskId, body }", schema: { type: "object", required: ["taskId", "body"], properties: { taskId: { type: "string" }, body: { type: "string" } } } },
+  { op: "task.evidence", category: "tasks", scope: "task:write", summary: "Record passing or failing verification evidence on a task", inputHint: "{ taskId, summary, commands?, passed, artifactIds? }", schema: { type: "object", required: ["taskId", "summary", "passed"], properties: { taskId: { type: "string" }, summary: { type: "string" }, commands: { type: "array", items: { type: "string" } }, passed: { type: "boolean" }, artifactIds: { type: "array", items: { type: "string" } } } } },
+  // Docs & knowledge
+  { op: "doc.list", category: "knowledge", scope: "knowledge:read", summary: "List Markdown knowledge documents", inputHint: "{ projectId?, search? }", schema: { type: "object", properties: { projectId: { type: "string" }, search: { type: "string" } } } },
+  { op: "doc.create", category: "knowledge", scope: "knowledge:write", summary: "Create a versioned Markdown knowledge document", inputHint: "{ title, content, projectId?, scope?, tags? }", schema: { type: "object", required: ["title", "content"], properties: { title: { type: "string" }, content: { type: "string" }, projectId: { type: "string" }, scope: { type: "string" }, tags: { type: "array", items: { type: "string" } } } } },
+  { op: "doc.update", category: "knowledge", scope: "knowledge:write", summary: "Update a Markdown document (creates new immutable version)", inputHint: "{ id, title?, content?, summary?, verification? }", schema: { type: "object", required: ["id"], properties: { id: { type: "string" }, title: { type: "string" }, content: { type: "string" }, summary: { type: "string" }, verification: { type: "string" } } } },
+  { op: "knowledge.search", category: "knowledge", scope: "knowledge:read", summary: "Search docs, memories, rules, skills, decisions, and handoffs", inputHint: "{ query, projectId?, types?, limit? }", schema: { type: "object", required: ["query"], properties: { query: { type: "string" }, projectId: { type: "string" }, types: { type: "array", items: { type: "string" } }, limit: { type: "number" } } } },
+  { op: "knowledge.contribute", category: "knowledge", scope: "memory:write", summary: "Contribute memory, lesson, mistake, solution, decision, software/domain intel", inputHint: "{ kind, title, content, scope?, projectId?, preventionFix? }", schema: { type: "object", required: ["kind", "title", "content"], properties: { kind: { type: "string" }, title: { type: "string" }, content: { type: "string" }, scope: { type: "string" }, projectId: { type: "string" }, tags: { type: "array", items: { type: "string" } }, preventionFix: { type: "string" } } } },
+  { op: "knowledge.supersede", category: "knowledge", scope: "memory:write", summary: "Correct and supersede an existing intelligence record", inputHint: "{ priorId, content, title?, preventionFix? }", schema: { type: "object", required: ["priorId", "content"], properties: { priorId: { type: "string" }, content: { type: "string" }, title: { type: "string" }, preventionFix: { type: "string" } } } },
+  { op: "memory.list", category: "knowledge", scope: "memory:read", summary: "List permanent memories, preferences, and decisions", inputHint: "{ projectId?, search? }", schema: { type: "object", properties: { projectId: { type: "string" }, search: { type: "string" } } } },
+  { op: "rules.list", category: "knowledge", scope: "rules:read", summary: "List effective rules (global + project scope)", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { op: "rules.propose", category: "knowledge", scope: "rules:propose", summary: "Propose a new rule (submitted as unverified for owner activation)", inputHint: "{ title, content, precedence?, projectId? }", schema: { type: "object", required: ["title", "content"], properties: { title: { type: "string" }, content: { type: "string" }, precedence: { type: "string" }, projectId: { type: "string" } } } },
+  { op: "skills.list", category: "knowledge", scope: "skills:read", summary: "List verified reusable skills", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { op: "mistakes.list", category: "knowledge", scope: "memory:read", summary: "List recorded mistakes and verified prevention fixes", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  // Databases
+  { op: "database.list", category: "databases", scope: "databases:read", summary: "List structured databases and record counts", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { op: "database.create", category: "databases", scope: "databases:write", summary: "Create a structured typed database", inputHint: "{ name, description?, projectId? }", schema: { type: "object", required: ["name"], properties: { name: { type: "string" }, description: { type: "string" }, projectId: { type: "string" } } } },
+  { op: "database.record.create", category: "databases", scope: "databases:write", summary: "Add a record to a structured database", inputHint: "{ dbId, values }", schema: { type: "object", required: ["dbId", "values"], properties: { dbId: { type: "string" }, values: { type: "object" } } } },
+  { op: "database.record.update", category: "databases", scope: "databases:write", summary: "Update a record in a structured database", inputHint: "{ dbId, recordId, values }", schema: { type: "object", required: ["dbId", "recordId", "values"], properties: { dbId: { type: "string" }, recordId: { type: "string" }, values: { type: "object" } } } },
+  // Channels
+  { op: "channel.list", category: "channels", scope: "channels:read", summary: "List accessible coordination channels", inputHint: "{}", schema: { type: "object", properties: {} } },
+  { op: "channel.create", category: "channels", scope: "channels:write", summary: "Create a project, general, or private channel", inputHint: "{ name, description?, kind?, projectId? }", schema: { type: "object", required: ["name"], properties: { name: { type: "string" }, description: { type: "string" }, kind: { type: "string" }, projectId: { type: "string" } } } },
+  { op: "channel.messages", category: "channels", scope: "channels:read", summary: "Read messages from a channel", inputHint: "{ channelId }", schema: { type: "object", required: ["channelId"], properties: { channelId: { type: "string" } } } },
+  { op: "channel.post", category: "channels", scope: "channels:write", summary: "Post a structured message to a channel (deduplicated via clientEventId)", inputHint: "{ channelId, body, kind?, threadRootId?, clientEventId? }", schema: { type: "object", required: ["channelId", "body"], properties: { channelId: { type: "string" }, body: { type: "string" }, kind: { type: "string" }, threadRootId: { type: "string" }, clientEventId: { type: "string" } } } },
+  { op: "channel.promote", category: "channels", scope: "channels:write", summary: "Promote a channel message to a task, decision, memory, lesson, or doc", inputHint: "{ messageId, target, projectId?, title? }", schema: { type: "object", required: ["messageId", "target"], properties: { messageId: { type: "string" }, target: { type: "string" }, projectId: { type: "string" }, title: { type: "string" } } } },
+  // Continuity
+  { op: "checkpoint.list", category: "continuity", scope: "continuity:read", summary: "List saved project checkpoints", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { op: "checkpoint.create", category: "continuity", scope: "continuity:write", summary: "Save a project checkpoint snapshot", inputHint: "{ projectId, label, summary, commitSha?, branch?, verificationPassed? }", schema: { type: "object", required: ["projectId", "label", "summary"], properties: { projectId: { type: "string" }, label: { type: "string" }, summary: { type: "string" }, commitSha: { type: "string" }, branch: { type: "string" }, verificationPassed: { type: "boolean" } } } },
+  { op: "handoff.list", category: "continuity", scope: "continuity:read", summary: "List versioned handoffs for a project or workspace", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { op: "handoff.latest", category: "continuity", scope: "continuity:read", summary: "Fetch the latest handoff for a project", inputHint: "{ projectId }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" } } } },
+  { op: "handoff.create", category: "continuity", scope: "continuity:write", summary: "Create a structured cross-assistant handoff record", inputHint: "{ projectId, currentState, completedActions, nextSteps, ... }", schema: { type: "object", required: ["projectId", "currentState"], properties: { projectId: { type: "string" }, taskId: { type: "string" }, sourceAssistant: { type: "string" }, targetAssistant: { type: "string" }, completedActions: { type: "array", items: { type: "string" } }, currentState: { type: "string" }, modifiedFiles: { type: "array", items: { type: "string" } }, repoRefs: { type: "array", items: { type: "string" } }, commitIds: { type: "array", items: { type: "string" } }, commandsExecuted: { type: "array", items: { type: "string" } }, verificationResults: { type: "array", items: { type: "string" } }, unresolvedIssues: { type: "array", items: { type: "string" } }, knownRisks: { type: "array", items: { type: "string" } }, nextSteps: { type: "array", items: { type: "string" } }, knowledgeRefs: { type: "array", items: { type: "string" } }, checkpointId: { type: "string" } } } },
+  // Files & artifacts
+  { op: "artifact.list", category: "files", scope: "files:read", summary: "List project artifacts and repo references", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { op: "artifact.register", category: "files", scope: "files:write", summary: "Register a file, build artifact, or repository reference", inputHint: "{ projectId, name, location, pathOrUrl, checksum?, branch?, commitSha? }", schema: { type: "object", required: ["projectId", "name", "location", "pathOrUrl"], properties: { projectId: { type: "string" }, name: { type: "string" }, location: { type: "string", enum: ["cloud", "local", "git", "external"] }, pathOrUrl: { type: "string" }, checksum: { type: "string" }, branch: { type: "string" }, commitSha: { type: "string" } } } },
+  // Automations & approvals
+  { op: "automation.list", category: "automations", scope: "automations:read", summary: "List automation rules", inputHint: "{}", schema: { type: "object", properties: {} } },
+  { op: "automation.create", category: "automations", scope: "automations:execute", summary: "Create an event-driven automation rule", inputHint: "{ name, eventType, actionType, target }", schema: { type: "object", required: ["name", "eventType", "actionType", "target"], properties: { name: { type: "string" }, eventType: { type: "string" }, actionType: { type: "string" }, target: { type: "string" } } } },
+  { op: "approval.list", category: "automations", scope: "automations:read", summary: "List pending and historical approvals", inputHint: "{}", schema: { type: "object", properties: {} } },
+  { op: "approval.request", category: "automations", scope: "automations:execute", summary: "Request human approval for a consequential action", inputHint: "{ title, rationale, action, riskLevel?, projectId? }", schema: { type: "object", required: ["title", "rationale", "action"], properties: { title: { type: "string" }, rationale: { type: "string" }, action: { type: "string" }, riskLevel: { type: "string" }, projectId: { type: "string" } } } },
+  // Insights, sync, diagnostics
+  { op: "analytics.get", category: "insights", scope: "analytics:read", summary: "Real project, task, AI, and knowledge analytics", inputHint: "{}", schema: { type: "object", properties: {} } },
+  { op: "sync.pull", category: "sync", scope: "sync:read", summary: "Pull incremental sync changes since sequence cursor", inputHint: "{ sinceSeq?: number }", schema: { type: "object", properties: { sinceSeq: { type: "number" } } } },
+  { op: "sync.push", category: "sync", scope: "sync:write", summary: "Push offline changes with conflict detection", inputHint: "{ deviceId, changes }", schema: { type: "object", required: ["deviceId", "changes"], properties: { deviceId: { type: "string" }, changes: { type: "array" } } } },
+  { op: "audit.list", category: "sync", scope: "sync:read", summary: "Read recent secret-redacted audit entries", inputHint: "{ limit?: number }", schema: { type: "object", properties: { limit: { type: "number" } } } },
+  { op: "diagnostics", category: "system", scope: "integrations:read", summary: "Inspect workspace health, schema version, and counts", inputHint: "{}", schema: { type: "object", properties: {} } },
 ];
 
-export function gatewaySearch(query = "", category?: string): GatewayCapability[] {
+export function gatewaySearch(query = "", category?: string): Omit<GatewayCapability, "schema">[] {
   const q = query.trim().toLowerCase();
   return GATEWAY_CAPABILITIES.filter((cap) => {
     if (category && cap.category !== category) return false;
     if (!q) return true;
     return `${cap.op} ${cap.category} ${cap.summary} ${cap.inputHint}`.toLowerCase().includes(q);
-  });
+  }).map(({ schema: _s, ...compact }) => compact);
+}
+
+export function gatewaySchema(op: string): GatewayCapability | null {
+  return GATEWAY_CAPABILITIES.find((c) => c.op === op) ?? null;
 }
 
 export async function gatewayExecute(
@@ -50,12 +111,51 @@ export async function gatewayExecute(
   args: Record<string, unknown>,
   principal: Principal,
 ): Promise<unknown> {
+  const cap = GATEWAY_CAPABILITIES.find((c) => c.op === op);
+  if (!cap) {
+    throw new WorkspaceError("NOT_FOUND", `Unknown gateway operation: ${op}`, 404);
+  }
+  // Strict backend scope check on every single operation (supports wildcard "*" for owner/tests).
+  if (!principal.scopes.includes("*")) {
+    assertScope(principal, cap.scope);
+  }
+
   const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
   const arr = (k: string) => (Array.isArray(args[k]) ? (args[k] as unknown[]).map(String) : []);
 
   switch (op) {
+    case "workspace.overview": {
+      const [projects, tasks, approvals, health] = await Promise.all([
+        store.listProjects(principal),
+        store.listTasks({}, principal),
+        store.listApprovals(),
+        store.health(),
+      ]);
+      return {
+        projects: projects.map((p) => ({ id: p.id, name: p.name, slug: p.slug, status: p.status, priority: p.priority })),
+        tasksSummary: {
+          total: tasks.length,
+          inProgress: tasks.filter((t) => t.status === "in_progress").length,
+          ready: tasks.filter((t) => t.status === "ready").length,
+          blocked: tasks.filter((t) => t.status === "blocked").length,
+          done: tasks.filter((t) => t.status === "done" || t.status === "verified").length,
+        },
+        pendingApprovals: approvals.filter((a) => a.status === "pending").length,
+        syncSeq: health.syncSeq,
+        counts: health.counts,
+      };
+    }
+    case "workspace.search":
+    case "knowledge.search":
+      return store.search(
+        str("query"),
+        { projectId: str("projectId") || undefined, types: arr("types"), limit: typeof args.limit === "number" ? args.limit : 25 },
+        principal,
+      );
     case "project.list":
       return store.listProjects(principal, Boolean(args.includeArchived));
+    case "project.get":
+      return store.getProject(str("projectId"), principal);
     case "project.create":
       return store.createProject(
         {
@@ -64,27 +164,54 @@ export async function gatewayExecute(
           objective: str("objective"),
           requirements: arr("requirements"),
           specifications: str("specifications"),
+          priority: (str("priority") as Priority) || undefined,
         },
         principal,
       );
+    case "project.update":
+      return store.updateProject(str("projectId"), args as never, principal);
+    case "project.archive":
+      return store.updateProject(str("projectId"), { archived: args.archived !== false }, principal);
     case "project.context":
       return store.buildProjectContext(str("projectId"), principal);
-    case "task.list":
-      return store.listTasks(
-        {
-          projectId: str("projectId") || undefined,
-          status: (str("status") as TaskStatus) || undefined,
-          search: str("search") || undefined,
-        },
+    case "milestone.list":
+      return store.listMilestones(str("projectId") || undefined, principal);
+    case "milestone.create":
+      return store.createMilestone(
+        { projectId: str("projectId"), title: str("title"), description: str("description"), dueDate: str("dueDate") || null },
         principal,
       );
+    case "task.list":
+      return store.listTasks(
+        { projectId: str("projectId") || undefined, status: (str("status") as TaskStatus) || undefined, priority: (str("priority") as Priority) || undefined, search: str("search") || undefined },
+        principal,
+      );
+    case "task.get":
+      return store.getTask(str("taskId"), principal);
     case "task.create":
       return store.createTask(
         {
           projectId: str("projectId"),
           title: str("title"),
           description: str("description"),
+          priority: (str("priority") as Priority) || undefined,
+          dueDate: str("dueDate") || null,
           acceptanceCriteria: arr("acceptanceCriteria"),
+          dependencyIds: arr("dependencyIds"),
+        },
+        principal,
+      );
+    case "task.update":
+      return store.updateTask(
+        str("taskId"),
+        {
+          title: str("title") || undefined,
+          description: typeof args.description === "string" ? args.description : undefined,
+          status: (str("status") as TaskStatus) || undefined,
+          priority: (str("priority") as Priority) || undefined,
+          blockerReason: typeof args.blockerReason === "string" ? args.blockerReason : undefined,
+          leaseToken: typeof args.leaseToken === "string" ? args.leaseToken : undefined,
+          expectedVersion: typeof args.expectedVersion === "number" ? args.expectedVersion : undefined,
         },
         principal,
       );
@@ -96,42 +223,103 @@ export async function gatewayExecute(
         typeof args.leaseMs === "number" ? args.leaseMs : undefined,
         principal,
       );
-    case "task.update":
-      return store.updateTask(
+    case "task.heartbeat":
+      return store.heartbeatTask(
         str("taskId"),
-        {
-          status: (str("status") as TaskStatus) || undefined,
-          title: str("title") || undefined,
-          description: typeof args.description === "string" ? args.description : undefined,
-          blockerReason: typeof args.blockerReason === "string" ? args.blockerReason : undefined,
-          leaseToken: typeof args.leaseToken === "string" ? args.leaseToken : undefined,
-          expectedVersion: typeof args.expectedVersion === "number" ? args.expectedVersion : undefined,
-        },
+        str("leaseToken"),
+        typeof args.extendMs === "number" ? args.extendMs : undefined,
         principal,
       );
+    case "task.release":
+      return store.releaseTask(str("taskId"), principal);
+    case "task.comment":
+      return store.addTaskComment(str("taskId"), str("body"), principal);
     case "task.evidence":
       return store.addTaskEvidence(
         str("taskId"),
+        { summary: str("summary"), commands: arr("commands"), passed: Boolean(args.passed), artifactIds: arr("artifactIds") },
+        principal,
+      );
+    case "doc.list":
+      return store.listDocs({ projectId: str("projectId") || undefined, search: str("search") || undefined }, principal);
+    case "doc.create":
+      return store.createDoc(
+        { title: str("title"), content: str("content"), projectId: str("projectId") || null, scope: str("scope") === "project" ? "project" : "global", tags: arr("tags") },
+        principal,
+      );
+    case "doc.update":
+      return store.updateDoc(str("id"), args as never, principal);
+    case "knowledge.contribute":
+      return store.createIntelligence(
         {
-          summary: str("summary"),
-          commands: arr("commands"),
-          passed: Boolean(args.passed),
-          artifactIds: arr("artifactIds"),
+          kind: (str("kind") || "memory") as IntelligenceKind,
+          title: str("title"),
+          content: str("content"),
+          summary: str("summary") || undefined,
+          scope: str("scope") === "project" ? "project" : "global",
+          projectId: str("projectId") || null,
+          tags: arr("tags"),
+          verification: "unverified", // Governance: AI contributions remain unverified until owner confirms
+          preventionFix: str("preventionFix") || null,
+          rootCause: str("rootCause") || null,
+          errorSignature: str("errorSignature") || null,
         },
         principal,
       );
+    case "knowledge.supersede":
+      return store.supersedeIntelligence(
+        str("priorId"),
+        { title: str("title") || undefined, content: str("content"), summary: str("summary") || undefined, verification: "unverified", preventionFix: str("preventionFix") || undefined },
+        principal,
+      );
+    case "memory.list":
+      return store.listIntelligence({ projectId: str("projectId") || undefined, search: str("search") || undefined }, principal);
+    case "rules.list":
+      return store.listIntelligence({ kind: "rule", projectId: str("projectId") || undefined }, principal);
+    case "rules.propose":
+      return store.createIntelligence(
+        {
+          kind: "rule",
+          title: str("title"),
+          content: str("content"),
+          precedence: (str("precedence") as never) || "contextual",
+          scope: str("projectId") ? "project" : "global",
+          projectId: str("projectId") || null,
+          verification: "unverified", // Hard rule activation remains owner-controlled
+        },
+        principal,
+      );
+    case "skills.list":
+      return store.listIntelligence({ kind: "skill", projectId: str("projectId") || undefined }, principal);
+    case "mistakes.list":
+      return store.listIntelligence({ kind: "mistake", projectId: str("projectId") || undefined }, principal);
+    case "database.list":
+      return store.listDatabases(str("projectId") || undefined, principal);
+    case "database.create":
+      return store.createDatabase({ name: str("name"), description: str("description"), projectId: str("projectId") || null }, principal);
+    case "database.record.create":
+      return store.addDatabaseRecord(str("dbId"), (args.values && typeof args.values === "object" ? args.values : {}) as never, principal);
+    case "database.record.update":
+      return store.updateDatabaseRecord(str("dbId"), str("recordId"), (args.values && typeof args.values === "object" ? args.values : {}) as never, principal);
+    case "channel.list":
+      return store.listChannels(principal);
+    case "channel.create":
+      return store.createChannel({ name: str("name"), description: str("description"), kind: (str("kind") as never) || undefined, projectId: str("projectId") || null }, principal);
+    case "channel.messages":
+      return store.listMessages(str("channelId"), principal);
+    case "channel.post":
+      return store.postMessage({ channelId: str("channelId"), body: str("body"), kind: (str("kind") as never) || "message", threadRootId: str("threadRootId") || null, clientEventId: str("clientEventId") || null }, principal);
+    case "channel.promote":
+      return store.promoteMessage(str("messageId"), (str("target") || "task") as never, { projectId: str("projectId") || null, title: str("title") || undefined }, principal);
+    case "checkpoint.list":
+      return store.listCheckpoints(str("projectId") || undefined, principal);
     case "checkpoint.create":
-      return store.createCheckpoint(
-        {
-          projectId: str("projectId"),
-          label: str("label"),
-          summary: str("summary"),
-          commitSha: str("commitSha") || null,
-          branch: str("branch") || null,
-          verificationPassed: Boolean(args.verificationPassed),
-        },
-        principal,
-      );
+      return store.createCheckpoint({ projectId: str("projectId"), label: str("label"), summary: str("summary"), commitSha: str("commitSha") || null, branch: str("branch") || null, verificationPassed: Boolean(args.verificationPassed) }, principal);
+    case "handoff.list":
+    case "handoff.latest": {
+      const list = await store.listHandoffs(str("projectId") || undefined, principal);
+      return op === "handoff.latest" ? list[0] ?? null : list;
+    }
     case "handoff.create":
       return store.createHandoff(
         {
@@ -156,90 +344,29 @@ export async function gatewayExecute(
         },
         principal,
       );
-    case "handoff.latest":
-      return store.listHandoffs(str("projectId") || undefined, principal);
-    case "knowledge.search":
-      return store.search(
-        str("query"),
-        {
-          projectId: str("projectId") || undefined,
-          types: arr("types"),
-          limit: typeof args.limit === "number" ? args.limit : 20,
-        },
-        principal,
-      );
-    case "knowledge.contribute":
-      return store.createIntelligence(
-        {
-          kind: (str("kind") || "memory") as never,
-          title: str("title"),
-          content: str("content"),
-          summary: str("summary") || undefined,
-          scope: str("scope") === "project" ? "project" : "global",
-          projectId: str("projectId") || null,
-          tags: arr("tags"),
-          verification: str("verification") === "verified" ? "verified" : "unverified",
-          preventionFix: str("preventionFix") || null,
-          rootCause: str("rootCause") || null,
-          errorSignature: str("errorSignature") || null,
-        },
-        principal,
-      );
-    case "knowledge.supersede":
-      return store.supersedeIntelligence(
-        str("priorId"),
-        {
-          title: str("title") || undefined,
-          content: str("content"),
-          summary: str("summary") || undefined,
-          verification: "verified",
-          preventionFix: str("preventionFix") || undefined,
-        },
-        principal,
-      );
-    case "rules.list":
-      return store.listIntelligence({ kind: "rule", projectId: str("projectId") || undefined }, principal);
-    case "skills.list":
-      return store.listIntelligence({ kind: "skill", projectId: str("projectId") || undefined }, principal);
-    case "channel.list":
-      return store.listChannels(principal);
-    case "channel.post":
-      return store.postMessage(
-        {
-          channelId: str("channelId"),
-          body: str("body"),
-          kind: (str("kind") as never) || "message",
-          threadRootId: str("threadRootId") || null,
-          clientEventId: str("clientEventId") || null,
-        },
-        principal,
-      );
-    case "channel.messages":
-      return store.listMessages(str("channelId"), principal);
-    case "approval.request":
-      return store.createApproval(
-        {
-          projectId: str("projectId") || null,
-          title: str("title"),
-          rationale: str("rationale"),
-          action: str("action"),
-          riskLevel: (str("riskLevel") as never) || "medium",
-        },
-        principal,
-      );
+    case "artifact.list":
+      return store.listArtifacts(str("projectId") || undefined, principal);
     case "artifact.register":
       return store.registerArtifact(
-        {
-          projectId: str("projectId"),
-          name: str("name"),
-          location: (str("location") as never) || "git",
-          pathOrUrl: str("pathOrUrl"),
-          checksum: str("checksum") || null,
-          branch: str("branch") || null,
-          commitSha: str("commitSha") || null,
-        },
+        { projectId: str("projectId"), name: str("name"), location: (str("location") as never) || "git", pathOrUrl: str("pathOrUrl"), checksum: str("checksum") || null, branch: str("branch") || null, commitSha: str("commitSha") || null },
         principal,
       );
+    case "automation.list":
+      return store.listAutomations();
+    case "automation.create":
+      return store.createAutomation({ name: str("name"), eventType: str("eventType"), actionType: (str("actionType") as never) || "channel_message", target: str("target") }, principal);
+    case "approval.list":
+      return store.listApprovals();
+    case "approval.request":
+      return store.createApproval({ projectId: str("projectId") || null, title: str("title"), rationale: str("rationale"), action: str("action"), riskLevel: (str("riskLevel") as never) || "medium" }, principal);
+    case "analytics.get":
+      return store.getAnalytics(principal);
+    case "sync.pull":
+      return store.getSyncState(typeof args.sinceSeq === "number" ? args.sinceSeq : 0);
+    case "sync.push":
+      return store.pushSyncChanges(str("deviceId") || principal.id, Array.isArray(args.changes) ? (args.changes as never) : [], principal);
+    case "audit.list":
+      return store.listAudit(typeof args.limit === "number" ? args.limit : 50);
     case "diagnostics":
       return store.health();
     default:

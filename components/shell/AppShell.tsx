@@ -104,6 +104,7 @@ export function AppShell({
       id: "system",
       label: "System",
       items: [
+        { href: "/connections", label: "Connections", icon: "plug" },
         { href: "/integrations", label: "Integrations", icon: "code" },
         { href: "/storage", label: "Storage", icon: "drive" },
         { href: "/devices", label: "Devices", icon: "devices" },

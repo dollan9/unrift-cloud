@@ -26,6 +26,7 @@ const QUICK_ACTIONS: QuickAction[] = [
   { id: "go-rules", label: "Open Rules", hint: "Active rules & precedence", href: "/rules", icon: "shield" },
   { id: "go-skills", label: "Open Skills", hint: "Reusable skills", href: "/skills", icon: "sparkles" },
   { id: "go-universe", label: "Open Universe Graph", hint: "Entity relationships", href: "/universe", icon: "universe" },
+  { id: "go-connections", label: "Open Connections Gateway", hint: "Connect AI hosts & MCP", href: "/connections", icon: "plug" },
   { id: "go-sync", label: "Inspect Synchronization", hint: "Cursor & conflicts", href: "/sync", icon: "refresh" },
   { id: "go-storage", label: "Open Storage", hint: "Files & downloads", href: "/storage", icon: "drive" },
   { id: "go-backups", label: "Open Backups & Recovery", hint: "Integrity & restore", href: "/backups", icon: "restore" },
