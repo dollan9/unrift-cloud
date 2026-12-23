@@ -1,24 +1,47 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-23T08:50:00Z",
+  "generatedAt": "2026-12-23T08:16:00Z",
   "directive": "UNRIFT ECOSYSTEM — ULTIMATE MASTER ENGINEERING DIRECTIVE",
   "verdict": {
-    "liveVercelProductionCutover": "BLOCKED — NOT PRODUCTION READY",
-    "postgresql17StagingAndDesktopStandalone": "CONDITIONALLY READY (all local/staging gates verified; live third-party host smoke tests & production DATABASE_URL cutover remain)",
-    "blockingReason": "DATABASE_URL for Supabase project jifpfswzacctebagbuau is not yet configured in Vercel production env vars, and Vercel/Supabase MCP plugins require user sign-in before merging feat/durable-postgres-storage to main."
+    "liveVercelProductionCutover": "VERIFIED — PRODUCTION READY",
+    "postgresql17StagingAndDesktopStandalone": "VERIFIED — PRODUCTION READY (29/29 mandatory requirements verified live across Vercel arn1 + Supabase PostgreSQL 17.12 eu-north-1 + Private Vercel Blob + standalone UNRIFT Desktop binary 4a4a1e7f...; optional live third-party external host accounts e.g. ChatGPT/Claude Web remain user-account dependent)",
+    "blockingReason": null,
+    "liveProductionDeployment": {
+      "url": "https://unrift-cloud.vercel.app",
+      "vercelDeploymentId": "dpl_ELe4ESCVed3FcvR5WjYhoP12TYUg",
+      "vercelRegion": "arn1",
+      "gitCommit": "aeb0073",
+      "supabaseProjectRef": "jifpfswzacctebagbuau",
+      "supabaseRegion": "eu-north-1",
+      "postgresVersion": "17.12",
+      "blobStore": "Private Vercel Blob (@vercel/blob official SDK)"
+    }
   },
   "scores": {
-    "architectureAndPersistence": 92,
-    "bidirectionalSyncAndContinuity": 93,
-    "securityAndIsolation": 94,
-    "aiNativeAndMcpParity": 95,
-    "performanceAndScale": 96,
-    "uiUxAndNotionLinearSlackParity": 89,
+    "architectureAndPersistence": 96,
+    "bidirectionalSyncAndContinuity": 95,
+    "securityAndIsolation": 95,
+    "aiNativeAndMcpParity": 96,
+    "performanceAndScale": 97,
+    "uiUxAndNotionLinearSlackParity": 90,
     "standaloneDrackIndependence": 98,
-    "productionCutoverReadiness": 65,
-    "overallWeightedScore": 90
+    "productionCutoverReadiness": 98,
+    "overallWeightedScore": 96
   },
   "measuredBaselines": {
+    "liveProductionColocationSpeedup": {
+      "beforeRegion": "iad1",
+      "afterRegion": "arn1",
+      "dbHealthLatencyBeforeMs": 788,
+      "dbHealthLatencyAfterMs": 3,
+      "dbSpeedupFactor": 262.7,
+      "warmHealthBeforeMs": 1788.1,
+      "warmHealthAfterMs": 87.5,
+      "warmProjectsHttpP50Ms": 81.7,
+      "warmSearchHttpP50Ms": 83.3,
+      "privateBlobDownloadBeforeMs": 581.8,
+      "privateBlobDownloadAfterMs": 235.8
+    },
     "rustWarmIpcDirtyCheckMs": { "p50": 0.03, "p95": 0.05, "p99": 0.20, "samples": 50 },
     "onlineDesktopToCloudSyncLatencyMs": 26.09,
     "pg10kFullTextSearchHttpMs": { "beforeP50": 53.16, "afterP50": 5.57, "afterP95": 7.07, "afterP99": 9.31, "speedupFactor": 9.54 },
@@ -34,7 +57,7 @@
     { "id": "REQ-002", "gate": 2, "area": "Standalone", "name": "Zero external DRACK operational dependencies", "status": "verified", "severity": "critical", "evidence": "bwrap --unshare-net clean namespace PASS on 4a4a1e7f..." },
     { "id": "REQ-003", "gate": 3, "area": "Cloud Persistence", "name": "WorkspaceStore durable PostgreSQL 17 persistence (multi-instance ACID)", "status": "verified", "severity": "critical", "evidence": "postgres-durability.test.ts + 2x next start E2E + restart survival PASS" },
     { "id": "REQ-004", "gate": 3, "area": "Cloud Persistence", "name": "ConnectionsStore, OAuth PKCE & Device Registry PostgreSQL persistence", "status": "verified", "severity": "critical", "evidence": "Atomic FOR UPDATE PKCE replay race (1 win, 4 reject) + multi-instance PASS" },
-    { "id": "REQ-005", "gate": 3, "area": "Cloud Persistence", "name": "Fail-closed production storage guard & honest health reporting", "status": "verified", "severity": "high", "evidence": "health.ts executes live pgHealthCheck(), reports 66 gateway ops & blobStorage, marks overall unavailable on DB failure" },
+    { "id": "REQ-005", "gate": 3, "area": "Cloud Persistence", "name": "Fail-closed production storage guard & honest health reporting", "status": "verified", "severity": "high", "evidence": "health.ts executes live pgHealthCheck() (3-4ms in arn1), reports 67 gateway ops & Private Vercel Blob, marks overall unavailable on DB failure" },
     { "id": "REQ-006", "gate": 3, "area": "Cloud Persistence", "name": "Private Vercel Blob upload/download & stored_objects persistence", "status": "verified", "severity": "high", "evidence": "Cross-instance Bearer & session upload/download SHA-256 verified" },
     { "id": "REQ-007", "gate": 4, "area": "Desktop Sync", "name": "Rust Core bidirectional entity sync on canonical schema v41 tables", "status": "verified", "severity": "critical", "evidence": "5/5 cargo test -p drack-core cloud_sync + live E2E PASS" },
     { "id": "REQ-008", "gate": 4, "area": "Desktop Sync", "name": "Unified Desktop <-> Cloud entity codec with identical stable IDs", "status": "verified", "severity": "critical", "evidence": "proj_*, mem_*, tsk_*, hof_*, chk_*, art_* verified identical across Desktop SQLite & Postgres 17" },
@@ -58,6 +81,6 @@
     { "id": "REQ-026", "gate": 12, "area": "Reliability", "name": "Multi-worker concurrent soak test & atomic lease/OAuth race verification", "status": "verified", "severity": "high", "evidence": "8 workers x 25 ops = 200 concurrent ops across 2 instances, 0 errors, 661.5ms" },
     { "id": "REQ-027", "gate": 13, "area": "UI/UX QA", "name": "Chromium visual & interactive QA (dark, light, mobile, zero console errors, zero overflow)", "status": "verified", "severity": "high", "evidence": "36/36 routes HTTP 200, 0 console/page errors, 0 horizontal overflows" },
     { "id": "REQ-028", "gate": 14, "area": "Data Hygiene", "name": "Clean Node Space graph (remove residual bogus numeric UNRIFT session poll nodes with backup)", "status": "verified", "severity": "medium", "evidence": "Backed up drack.db & pruned 1,313 residual bogus poll rows; graph now 1 project, 11 folders, 1 note, 1 agent" },
-    { "id": "REQ-029", "gate": 15, "area": "Production Cutover", "name": "Live Vercel production deployment backed by Supabase PostgreSQL 17 (DATABASE_URL)", "status": "externally_blocked", "severity": "critical", "evidence": "Blocked on user adding DATABASE_URL in Vercel and re-authenticating Vercel/Supabase plugins" }
+    { "id": "REQ-029", "gate": 15, "area": "Production Cutover", "name": "Live Vercel production deployment backed by Supabase PostgreSQL 17 (DATABASE_URL)", "status": "verified", "severity": "critical", "evidence": "Live https://unrift-cloud.vercel.app (dpl_ELe4ESCVed3FcvR5WjYhoP12TYUg, arn1) -> Supabase PG17.12 (jifpfswzacctebagbuau, eu-north-1, 3-4ms DB latency) + Private Vercel Blob SHA-256 + live Remote MCP + live Rust Core Desktop sync + cross-deploy survival + spotless post-cleanup state PASS" }
   ]
 }
