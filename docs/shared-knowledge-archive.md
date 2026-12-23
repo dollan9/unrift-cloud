@@ -75,3 +75,17 @@ HiDrive is not subject to the Cloud function inbound payload limit: large projec
 - **Limits:** the existing single-request artifact API caps decoded files at 15 MiB. On Vercel the default inbound function limit is **4.5 MB for the whole request**: a multipart file must be smaller by form overhead, and JSON/base64 leaves roughly **3.3 MB of raw bytes** before metadata. Buffered function downloads also default to **4.5 MB**. Vercel offers an opt-in larger-request beta on supported runtimes; this change does not enable or assume it, and does not provide resumable artifact file transfer. See [Vercel Functions limits](https://vercel.com/docs/functions/limitations). Oversize or unverified submissions must not be reported as stored. Normal desktop reinstall uses the existing live Cloud catalog; offline reconstruction of the structured knowledge index does not automatically republish binary manifests or re-enroll credentials.
 - **Operations:** enabling the dedicated encrypted HiDrive background connection is required. Quota refresh and artifact upload/download share the archive worker's lease; a busy grant is retriable and cannot trigger competing token rotation. Routine health checks distinguish configured grants and last verified uploads from a live provider probe. No migration, background drive crawl, or automatic artifact upload is triggered by deployment.
 - **Verification:** `bash scripts/test-recovery-pg.sh tests/integration/hidrive-artifacts-pg.test.ts` exercises actual authorized HTTP routes with binary test data in an empty PostgreSQL database and synthetic providers. Live HiDrive upload/download must be verified separately with an explicitly authorized fixture.
+
+### Backlog catch-up
+
+The existing signed minute runner scans up to four bounded windows when time permits.
+Each reads up to 8,192 *metadata* rows and projects at most 384 distinct actionable
+records. It skips unarchived, already-deleted records and excluded types without reading
+their historical contents; deletions for archived members still emit retractions.
+Repeated changes use the current canonical value. Cursor movement is committed together
+with membership and outbox changes, never past an unprocessed candidate. Ordinary delta and rescan
+payload pages are bounded to 48 keys and 4 MiB decoded data; one oversized record can
+make progress alone under the existing verified-object cap. Planning queries time out
+and roll back rather than advancing partially. Remote uploads, lease, immutable hash
+chain, receipts and last-minute privacy checks remain required. These are limits, not
+promises about live provider throughput.

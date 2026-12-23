@@ -5,7 +5,7 @@ import {join,basename} from "node:path";
 import {tmpdir} from "node:os";
 import {Pool} from "pg";
 import {spawnSync} from "node:child_process";
-import {pgQuery,pgWorkspaceTransaction,closePgPoolForTests} from "@/lib/storage/pg";
+import {getPgPool,pgQuery,pgWorkspaceTransaction,closePgPoolForTests} from "@/lib/storage/pg";
 import {pgCommitEntityTx} from "@/lib/storage/pg-sync-repo";
 import {encryptTokenCookie} from "@/lib/hidrive/token-store";
 import {HIDRIVE_TOKEN_COOKIE} from "@/lib/hidrive/config";
@@ -80,6 +80,66 @@ suite("private, first-party HiDrive archive HTTP flow (isolated PG + synthetic p
   let status=await (await GET()).json();expect(status.baselineVerified).toBe(true);expect(status.caughtUp).toBe(true);expect(status.verified).toBe(status.queued);
   expect(status.verifiedRecords).toBeGreaterThanOrEqual(74);expect(status.withheld).toBeGreaterThanOrEqual(4);
   const all=[...remote.values()].join("");expect(all).not.toMatch(/SENTINEL|uc_abcdefgh|fixture-refresh/);
+  // Large synthetic catch-up at the owner's real signed runner endpoint. Do not fetch
+  // historical payloads: most entries below are phantom deletions or excluded messages.
+  await pgWorkspaceTransaction(async tx=>{
+    await tx.query(`INSERT INTO sync_changes(workspace_id,entity_type,entity_id,op,version,device_id,payload)
+      SELECT 'ws_default',CASE WHEN n%4=0 THEN 'message' ELSE 'graph_node' END,'phantom-'||n,'delete',1,'fixture',
+      '{"content":"SENTINEL_PAST_ONLY"}'::jsonb FROM generate_series(1,17000) n`);
+    await tx.query(`INSERT INTO workspace_entities(workspace_id,entity_type,entity_id,project_id,version,deleted,payload)
+      SELECT 'ws_default','graph_edge','bulk-edge-'||n,CASE WHEN n%100=0 THEN 'za-private' ELSE 'za-shared' END,1,false,
+        jsonb_build_object('sourceId','node-a','targetId','node-'||n,'relationType','uses','x','SENTINEL_UNSHARED_X')
+      FROM generate_series(1,701) n`);
+    await tx.query(`INSERT INTO sync_changes(workspace_id,entity_type,entity_id,project_id,op,version,device_id,payload)
+      SELECT workspace_id,entity_type,entity_id,project_id,'upsert',1,'fixture','{}'
+      FROM workspace_entities WHERE entity_id LIKE 'bulk-edge-%' ORDER BY entity_id`);
+    await tx.query(`INSERT INTO sync_changes(workspace_id,entity_type,entity_id,project_id,op,version,device_id,payload)
+      SELECT 'ws_default','graph_edge','bulk-edge-1','za-shared','upsert',1,'fixture','{"irrelevant":"SENTINEL_HISTORY"}'
+      FROM generate_series(1,700)`);
+    await tx.query("UPDATE workspaces SET sync_seq=(SELECT max(seq) FROM sync_changes WHERE workspace_id='ws_default') WHERE id='ws_default'");
+  });
+  const scans:number[]=[];
+  for(let n=0;n<8;n++){
+    const ran=await tick(signed());expect(ran.status).toBe(200);const st=await archiveStatus();scans.push(Number(st.cursor));
+    if(st.caughtUp)break;
+  }
+  expect(scans.length).toBeLessThanOrEqual(3);expect((await archiveStatus()).caughtUp).toBe(true);
+  const backlog=[...remote.entries()].filter(([k])=>k.includes("segment-")).flatMap(([,body])=>JSON.parse(body).records)
+    .filter(r=>r.id.startsWith("bulk-edge-"));
+  expect(backlog).toHaveLength(694);expect(new Set(backlog.map(r=>r.id)).size).toBe(694);
+  expect(backlog.find(r=>r.id==="bulk-edge-701").data.targetId).toBe("node-701");
+  expect([...remote.values()].join("")).not.toMatch(/SENTINEL|phantom-/);
+  // A real member's tombstone must survive the SQL fast path even with no live row.
+  await put("graph_edge","bulk-edge-1","za-shared",{sourceId:"node-a",targetId:"new-node",relationType:"uses"},3);
+  expect((await tick(signed())).status).toBe(200);
+  await pgWorkspaceTransaction(async tx=>{
+    await tx.query("DELETE FROM workspace_entities WHERE entity_type='graph_edge' AND entity_id='bulk-edge-1'");
+    await tx.query("INSERT INTO sync_changes(workspace_id,entity_type,entity_id,project_id,op,version,device_id,payload) VALUES('ws_default','graph_edge','bulk-edge-1','za-shared','upsert',1,'fixture','{}'),('ws_default','graph_edge','bulk-edge-1','za-shared','delete',4,'fixture','{}')");
+    await tx.query("UPDATE workspaces SET sync_seq=(SELECT max(seq) FROM sync_changes WHERE workspace_id='ws_default') WHERE id='ws_default'");
+  });
+  expect((await tick(signed())).status).toBe(200);
+  expect((await pgQuery("SELECT count(*)::int n FROM knowledge_archive_members WHERE entity_id='bulk-edge-1'")).rows[0].n).toBe(0);
+  // A returning shared project must recover unchanged children, not just future writes.
+  await put("project","visibility-toggle","visibility-toggle",{name:"Toggle",visibility:"private"});
+  await put("graph_edge","toggle-edge","visibility-toggle",{sourceId:"x",targetId:"y",relationType:"uses"});
+  expect((await tick(signed())).status).toBe(200);
+  const hasToggle=async()=>Number((await pgQuery("SELECT count(*) n FROM knowledge_archive_members WHERE entity_id='toggle-edge'")).rows[0].n);
+  expect(await hasToggle()).toBe(0);
+  for(const [version,visibility] of [[2,"shared"],[3,"private"],[4,"shared"]] as const){
+    await put("project","visibility-toggle","visibility-toggle",{name:"Toggle",visibility},version);
+    expect((await tick(signed())).status).toBe(200);expect(await hasToggle()).toBe(visibility==="shared"?1:0);
+  }
+  // If a planning query stalls, the transaction must not move its watermark or leave
+  // a half-planned remote segment. A later runner resumes from the identical cursor.
+  const beforeTimeout=await archiveStatus(),beforeObjects=remote.size;
+  await put("graph_edge","retry-after-lock","za-shared",{sourceId:"node-a",targetId:"node-b",relationType:"uses"});
+  const locker=await getPgPool().connect();
+  try{
+    await locker.query("BEGIN");await locker.query("LOCK TABLE sync_changes IN ACCESS EXCLUSIVE MODE");
+    expect((await tick(signed())).status).toBe(503);
+  }finally{await locker.query("ROLLBACK");locker.release();}
+  expect((await archiveStatus()).cursor).toBe(beforeTimeout.cursor);expect(remote.size).toBe(beforeObjects);
+  expect((await tick(signed())).status).toBe(200);expect((await archiveStatus()).caughtUp).toBe(true);
   const revision="Synthetic archive contents ".repeat(690000)+"Version two 🌌"+"\0".repeat(1025)+" \ud800 \udfff";
   await put("document","za-doc","za-shared",{content:revision},2);
   await put("task","za-task","za-shared",{},2,true);
@@ -99,6 +159,7 @@ suite("private, first-party HiDrive archive HTTP flow (isolated PG + synthetic p
    const restored=spawnSync(process.execPath,args,{encoding:"utf8"});expect(restored.status,restored.stderr).toBe(0);
    const parsed=JSON.parse(await readFile(out,"utf8"));expect(parsed.records.filter((r:{id:string})=>r.id.startsWith("za-mem-"))).toHaveLength(70);
    expect(parsed.records.find((r:{id:string})=>r.id==="za-doc").data.content).toBe(revision);expect(parsed.records.find((r:{id:string})=>r.id==="za-task")).toBeUndefined();
+   expect(parsed.records.filter((r:{id:string})=>r.id.startsWith("bulk-edge-"))).toHaveLength(693);expect(parsed.records.find((r:{id:string})=>r.id==="bulk-edge-1")).toBeUndefined();
    expect(JSON.stringify(parsed)).toContain("Shared spec");expect(JSON.stringify(parsed)).not.toMatch(/SENTINEL|uc_abcdefgh/);expect(spawnSync(process.execPath,args).status).not.toBe(0);
    await pgQuery("CREATE DATABASE unrift_archive_restore_fixture");
    const local=new URL(process.env.DATABASE_URL!);local.pathname="/unrift_archive_restore_fixture";
