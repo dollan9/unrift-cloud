@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isPostgresConfigured } from "@/lib/storage/pg";
 import { getHostTemplate } from "./hosts";
 import { scopesForProfile, stripProtectedScopes } from "./permissions";
 import {
@@ -623,6 +624,14 @@ export function getConnectionsStore(): ConnectionsStore {
     });
   } else if (mode === "mock") {
     g.__unriftConnectionsStore = new ConnectionsStore({ filePath: null, mode: "memory" });
+  } else if (isPostgresConfigured()) {
+    g.__unriftConnectionsStore = new ConnectionsStore({ filePath: null, mode: "file" });
+  } else if (process.env.VERCEL && process.env.UNRIFT_ALLOW_EPHEMERAL !== "1") {
+    throw new WorkspaceError(
+      "STORAGE_UNAVAILABLE",
+      "Durable PostgreSQL DATABASE_URL is not configured in production. Refusing to silently store device tokens in ephemeral /tmp.",
+      503,
+    );
   } else if (process.env.VERCEL) {
     g.__unriftConnectionsStore = new ConnectionsStore({
       filePath: "/tmp/unrift-workspace/connections.json",
