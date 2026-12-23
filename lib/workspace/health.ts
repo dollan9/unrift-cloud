@@ -1,7 +1,8 @@
 import { getAdapter } from "@/lib/adapter";
 import { swrFetch } from "@/lib/adapter/cache";
 import { getAuthConfig } from "@/lib/auth/config";
-import { getBlobProviderLabel, isBlobConfigured } from "@/lib/storage/blob";
+import {artifactStorageStatus} from "@/lib/storage/hidrive-artifacts";
+import {hasExplicitTestBlobStore} from "@/lib/storage/blob";
 import { isPostgresConfigured, pgHealthCheck } from "@/lib/storage/pg";
 import { GATEWAY_CAPABILITIES } from "./gateway";
 import { getWorkspaceStore } from "./index";
@@ -112,18 +113,12 @@ export async function getSystemHealth(): Promise<{
     });
   }
 
-  // 5. Private Object Storage (Vercel Blob / Local Blob)
-  const blobReady = isBlobConfigured();
-  components.push({
-    id: "blobStorage",
-    label: "Private object storage",
-    status: blobReady ? "healthy" : "unconfigured",
-    latencyMs: null,
-    message: blobReady
-      ? `${getBlobProviderLabel()} active (authenticated downloads)`
-      : "BLOB_READ_WRITE_TOKEN not configured",
-    checkedAt,
-  });
+  // Configuration is not proof of provider health: only actual uploads produce verified receipts.
+  try{
+    const art=isPostgresConfigured()?await artifactStorageStatus():{configured:false,lastVerified:null};
+    components.push({id:"blobStorage",label:"Private artifact storage",status:art.configured?"unknown":hasExplicitTestBlobStore()?"unknown":"unconfigured",latencyMs:null,checkedAt,
+     message:art.configured?"HiDrive configured. "+(art.lastVerified?"Last verified upload: "+new Date(art.lastVerified).toISOString():"No verified upload yet.")+" Provider not probed in this check.":hasExplicitTestBlobStore()?"Explicit local test store; not HiDrive.":"Private HiDrive grant disconnected; new uploads disabled."});
+  }catch{components.push({id:"blobStorage",label:"Private artifact storage",status:"unavailable",latencyMs:null,message:"HiDrive grant status unavailable.",checkedAt});}
 
   // 6. Optional Upstream storage adapter handshake
   const adapter = getAdapter();

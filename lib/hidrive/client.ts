@@ -1,3 +1,4 @@
+import {parseRootQuota} from "./quota";
 import { getHiDriveAccessToken, clearCachedHiDriveToken } from "./auth";
 import { HIDRIVE_API_BASE_URL } from "./config";
 import {
@@ -307,6 +308,15 @@ export class HiDriveClient {
       entries,
       nextOffset,
     };
+  }
+
+  /** Read-only quota lookup using this client's existing scoped grant and refresh strategy. */
+  async rootPackageQuota(){
+    const data=await this.json<unknown>(await this.send("GET","zone",{}));
+    const q=parseRootQuota(data);if(q||!Array.isArray(data)||data.some(r=>r?.name==="root"))return q;
+    const fallback=await this.json<{quota?:number}>(await this.send("GET","features",{fields:"quota"}));
+    if(typeof fallback.quota!=="number"||!Number.isSafeInteger(fallback.quota)||fallback.quota<=0)return null;
+    return {totalBytes:fallback.quota,usedBytes:null,availableBytes:null,scope:"package" as const,source:"tariff_features" as const,checkedAt:new Date().toISOString()};
   }
 
   async archiveHome():Promise<{account:string;home:string;alias:string}>{

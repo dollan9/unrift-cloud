@@ -7,10 +7,15 @@ import {sha,MAX_BYTES} from "./contract";
 export interface WriteTarget {verifyExisting(name:string,body:string):Promise<string>;putVerified(name:string,body:string):Promise<string>}
 export const lockGrant=(t:StoredHiDriveTokens)=>encryptTokenCookie(t,tokenKeyMaterial());
 export const unlockGrant=(s:string)=>decryptTokenCookie(s,tokenKeyMaterial());
-export function archiveClient(initial:StoredHiDriveTokens,persist:(t:StoredHiDriveTokens)=>Promise<void>,opts:{fetchImpl?:typeof fetch;baseUrl?:string}={}){
+export function archiveClient(initial:StoredHiDriveTokens,persist:(t:StoredHiDriveTokens)=>Promise<void>,opts:{fetchImpl?:typeof fetch;baseUrl?:string;assertActive?:()=>Promise<void>}={}){
   let current=initial;
   const store={kind:"file" as const, read:async()=>current,write:async(t:StoredHiDriveTokens)=>{await persist(t);current=t;},clear:async()=>false};
-  const get=(forceRefresh=false)=>getHiDriveAccessToken({store,forceRefresh,fetchImpl:opts.fetchImpl});
+  let inFlight:Promise<string>|null=null;
+  const get=async(forceRefresh=false)=>{
+    await opts.assertActive?.();
+    if(!inFlight)inFlight=getHiDriveAccessToken({store,forceRefresh,fetchImpl:opts.fetchImpl}).finally(()=>{inFlight=null;});
+    return inFlight;
+  };
   return new HiDriveClient({...opts,tokenProvider:()=>get(),refreshToken:()=>get(true),timeoutMs:25000});
 }
 export async function locate(client:HiDriveClient,grant:StoredHiDriveTokens){

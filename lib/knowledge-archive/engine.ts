@@ -146,12 +146,12 @@ async function rechainWithout(lease:string,index:number,bad:Set<string>){
 }
 export async function runArchive(options:{target?:WriteTarget;maxSegments?:number}={}){
   const lease=randomUUID();
-  const got=(await pgQuery("UPDATE knowledge_archive_state SET lease_id=$2,lease_until=now()+interval '90 seconds' WHERE workspace_id=$1 AND enabled AND encrypted_grant IS NOT NULL AND (lease_until IS NULL OR lease_until<now()) RETURNING encrypted_grant,remote_dir,archive_id,account_ref",[WS,lease])).rows[0];
+  const got=(await pgQuery("UPDATE knowledge_archive_state SET lease_id=$2,lease_until=now()+interval '90 seconds' WHERE workspace_id=$1 AND enabled AND encrypted_grant IS NOT NULL AND (lease_until IS NULL OR lease_until<now()) RETURNING encrypted_grant,remote_dir,archive_id,account_ref,grant_epoch",[WS,lease])).rows[0];
   if(!got)return {...await archiveStatus(),busyOrDisabled:true};
   try{
     await plan(lease);
     const target=options.target??hiDriveTarget(archiveClient(unlockGrant(got.encrypted_grant),async t=>{
-      if(!(await pgQuery("UPDATE knowledge_archive_state SET encrypted_grant=$3 WHERE workspace_id=$1 AND lease_id=$2 AND enabled",[WS,lease,lockGrant(t)])).rowCount)throw Error("Archive worker lease lost.");
+      if(!(await pgQuery("UPDATE knowledge_archive_state SET encrypted_grant=$3 WHERE workspace_id=$1 AND lease_id=$2 AND enabled AND grant_epoch=$4",[WS,lease,lockGrant(t),got.grant_epoch])).rowCount)throw Error("Archive worker lease lost.");
     }),got.remote_dir);
     const start=Date.now();
     for(let i=0;i<Math.min(12,options.maxSegments??6)&&Date.now()-start<30000;i++){

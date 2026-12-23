@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { get as blobGet, put as blobPut } from "@vercel/blob";
+import { join, resolve,sep } from "node:path";
+import { get as blobGet } from "@vercel/blob";
 import { WorkspaceError } from "@/lib/workspace/types";
 
 export interface StoredObjectMeta {
@@ -12,29 +12,21 @@ export interface StoredObjectMeta {
   url: string | null;
 }
 
-export function isBlobConfigured(): boolean {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.UNRIFT_BLOB_LOCAL_DIR?.trim());
-}
-
-export function getBlobProviderLabel(): string {
-  if (process.env.BLOB_READ_WRITE_TOKEN?.trim()) return "Private Vercel Blob";
-  if (process.env.UNRIFT_BLOB_LOCAL_DIR?.trim()) return "Local Private Object Store";
-  return "Unconfigured";
-}
+export function hasExplicitTestBlobStore(){return process.env.NODE_ENV==="test"&&Boolean(process.env.UNRIFT_BLOB_LOCAL_DIR?.trim());}
 
 function getSafeLocalPath(rootDir: string, objectKey: string): string {
   const safeKey = objectKey.replace(/[^a-zA-Z0-9._/-]/g, "_").replace(/\.\./g, "_");
   const full = resolve(rootDir, safeKey);
   const resolvedRoot = resolve(rootDir);
-  if (!full.startsWith(resolvedRoot)) {
+  if (!full.startsWith(resolvedRoot+sep)) {
     throw new WorkspaceError("VALIDATION", "Invalid object storage key", 400);
   }
   return full;
 }
 
 /**
- * Private persistent object storage adapter backed by official `@vercel/blob` (`access: "private"`),
- * with an explicit local directory backend when `UNRIFT_BLOB_LOCAL_DIR` is set for self-hosted/tests.
+ * Explicitly local synthetic test writer. Deployed binaries never write to legacy Vercel Blob or this local store.
+ * Only available with NODE_ENV=test and UNRIFT_BLOB_LOCAL_DIR set.
  * Fails explicitly with HTTP 503 when unconfigured — never fakes remote availability.
  */
 export async function putPrivateObject(input: {
@@ -47,34 +39,8 @@ export async function putPrivateObject(input: {
   const sha256 = createHash("sha256").update(input.bytes).digest("hex");
   const objectKey = `${input.workspaceId}/${sha256.slice(0, 12)}-${safeName}`;
 
-  const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
-  if (token) {
-    try {
-      const result = await blobPut(objectKey, Buffer.from(input.bytes), {
-        access: "private",
-        addRandomSuffix: false,
-        allowOverwrite: true,
-        contentType: input.contentType || "application/octet-stream",
-        token,
-      });
-      return {
-        provider: "vercel-blob",
-        objectKey: result.pathname || objectKey,
-        sha256,
-        sizeBytes: input.bytes.byteLength,
-        url: result.url ?? null,
-      };
-    } catch (err) {
-      throw new WorkspaceError(
-        "STORAGE_ERROR",
-        `Object storage upload failed: ${err instanceof Error ? err.message : String(err)}`,
-        502,
-      );
-    }
-  }
-
   const localDir = process.env.UNRIFT_BLOB_LOCAL_DIR?.trim();
-  if (localDir) {
+  if (localDir && hasExplicitTestBlobStore()) {
     const target = getSafeLocalPath(localDir, objectKey);
     await mkdir(join(target, ".."), { recursive: true });
     await writeFile(target, input.bytes, { mode: 0o600 });
@@ -89,7 +55,7 @@ export async function putPrivateObject(input: {
 
   throw new WorkspaceError(
     "STORAGE_UNAVAILABLE",
-    "Persistent object storage (BLOB_READ_WRITE_TOKEN) is not configured.",
+    "Private HiDrive and the durable workspace grant are required for new artifact uploads.",
     503,
   );
 }
@@ -121,7 +87,7 @@ export async function getPrivateObject(input: {
       if (err instanceof WorkspaceError) throw err;
       throw new WorkspaceError(
         "STORAGE_ERROR",
-        `Stored object could not be retrieved: ${err instanceof Error ? err.message : String(err)}`,
+        "Stored object could not be retrieved from the legacy provider.",
         502,
       );
     }
