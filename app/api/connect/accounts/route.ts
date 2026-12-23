@@ -118,7 +118,7 @@ export async function POST(request: Request) {
       allowedAssistantIds: Array.isArray(body.allowedAssistantIds) ? body.allowedAssistantIds.map(String) : null,
       allowedProjectIds: Array.isArray(body.allowedProjectIds) ? body.allowedProjectIds.map(String) : null,
       isDefault: typeof body.isDefault === "boolean" ? body.isDefault : undefined,
-      status: body.verify === true ? "connecting" : "connected",
+      status: body.verify === true ? "connecting" : "authorization_required",
     });
 
     let verification = null;

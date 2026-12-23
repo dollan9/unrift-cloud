@@ -93,6 +93,7 @@ export function ConnectMarketplaceClient({
 
   // Drawers & Modals
   const [selectedApp, setSelectedApp] = useState<ConnectCatalogApp | null>(null);
+  const closeApp = useCallback(() => setSelectedApp(null), []);
   const [adminOpen, setAdminOpen] = useState(false);
   const [refreshingCatalog, setRefreshingCatalog] = useState(false);
 
@@ -128,7 +129,7 @@ export function ConnectMarketplaceClient({
     [accounts],
   );
   const connectedSlugSet = useMemo(
-    () => new Set(activeAccounts.map((a) => a.appSlug)),
+    () => new Set(activeAccounts.filter((a) => a.status === "connected").map((a) => a.appSlug)),
     [activeAccounts],
   );
   const sharedAccounts = useMemo(
@@ -450,15 +451,15 @@ export function ConnectMarketplaceClient({
     <>
       <PageHeader
         title="Integrations"
-        subtitle="Connect workspace tools, remote MCP servers, and APIs for unified AI execution."
+        subtitle="Bring the apps you use into your AI workspace."
       >
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAdminOpen(true)}>
           <Icon name="settings" size={13} />
-          Catalog & Settings
+          Settings
         </button>
         <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab("custom")}>
           <Icon name="plus" size={13} />
-          Add Custom MCP
+          Add custom integration
         </button>
       </PageHeader>
 
@@ -529,7 +530,7 @@ export function ConnectMarketplaceClient({
                 onClick={handleRefreshCatalog}
               >
                 <Icon name="refresh" size={12} />
-                {refreshingCatalog ? "Syncing..." : "Refresh Catalog"}
+                {refreshingCatalog ? "Syncing..." : "Refresh"}
               </button>
             </div>
           </div>
@@ -547,7 +548,7 @@ export function ConnectMarketplaceClient({
                     className="mkt-search-input"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder={`Search ${counts.totalApps.toLocaleString("en-US")} applications, MCP servers, or APIs...`}
+                    placeholder="Search apps and services…"
                     aria-label="Search integrations"
                   />
                 </div>
@@ -570,7 +571,7 @@ export function ConnectMarketplaceClient({
 
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm mkt-mobile-filters"
+                  className="btn btn-secondary mkt-mobile-filters" aria-expanded={mobileFiltersOpen} aria-controls="integration-filters"
                   onClick={() => setMobileFiltersOpen((v) => !v)}
                 >
                   <Icon name="settings" size={13} />
@@ -578,20 +579,26 @@ export function ConnectMarketplaceClient({
                 </button>
               </div>
 
+              <div className="mkt-categories" aria-label="Browse by category">
+                <button type="button" className="mkt-category" data-active={category === "all"} aria-pressed={category === "all"} onClick={() => setCategory("all")}>All apps</button>
+                {sortedCategories.filter((c) => (counts.categoryCounts[c.id] ?? 0) > 0).slice(0, 9).map((c) => (
+                  <button key={c.id} type="button" className="mkt-category" data-active={category === c.id} aria-pressed={category === c.id} onClick={() => setCategory(c.id)}>{c.label}</button>
+                ))}
+              </div>
               <div className="mkt-layout">
                 <div className="mkt-main">
                   {recommendedApps.length > 0 ? (
                     <section>
                       <div className="mkt-section-head">
-                        <h2 className="mkt-section-title">Popular & Recommended</h2>
+                        <h2 className="mkt-section-title">Popular apps</h2>
                         <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          Ready to connect
+                          Explore popular tools
                         </span>
                       </div>
                       <div className="mkt-featured-strip">
                         {recommendedApps.map((app) => {
                           const isConnected = connectedSlugSet.has(app.slug);
-                          const toolCount = Math.max(app.actionCount, app.actions.length);
+                          const hasAccount = activeAccounts.some((account) => account.appSlug === app.slug);
                           return (
                             <button
                               key={`rec-${app.slug}`}
@@ -614,14 +621,7 @@ export function ConnectMarketplaceClient({
                                 ) : null}
                               </div>
                               <p className="mkt-card-desc">{app.description}</p>
-                              <div className="mkt-card-foot">
-                                <span>
-                                  {toolCount > 0
-                                    ? `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`
-                                    : SOURCE_BADGE[app.providerKind] ?? "Integration"}
-                                </span>
-                                <span>{SOURCE_BADGE[app.providerKind] ?? "Official"}</span>
-                              </div>
+                              <div className="mkt-card-foot"><span>{hasAccount && !isConnected ? "Needs attention" : ""}</span><span className="mkt-card-action">{hasAccount ? "Manage" : "Connect"} <Icon name="chevron-right" size={13} /></span></div>
                             </button>
                           );
                         })}
@@ -674,7 +674,7 @@ export function ConnectMarketplaceClient({
                       <div className="mkt-grid">
                         {gridApps.map((app) => {
                           const isConnected = connectedSlugSet.has(app.slug);
-                          const toolCount = Math.max(app.actionCount, app.actions.length);
+                          const hasAccount = activeAccounts.some((account) => account.appSlug === app.slug);
                           return (
                             <button
                               key={app.slug}
@@ -701,18 +701,7 @@ export function ConnectMarketplaceClient({
                                 {app.description || `${app.name} connector.`}
                               </p>
 
-                              <div className="mkt-card-foot">
-                                <span>
-                                  {toolCount > 0
-                                    ? `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`
-                                    : app.remoteMcpUrl
-                                      ? "MCP server"
-                                      : app.openapiSpecUrl
-                                        ? "OpenAPI spec"
-                                        : "API template"}
-                                </span>
-                                <span>{SOURCE_BADGE[app.providerKind] ?? app.providerKind}</span>
-                              </div>
+                              <div className="mkt-card-foot"><span>{hasAccount && !isConnected ? "Needs attention" : ""}</span><span className="mkt-card-action">{hasAccount ? "Manage" : "Connect"} <Icon name="chevron-right" size={13} /></span></div>
                             </button>
                           );
                         })}
@@ -738,7 +727,7 @@ export function ConnectMarketplaceClient({
                 </div>
 
                 {/* Right-hand filter sidebar */}
-                <aside className="mkt-sidebar" data-open={mobileFiltersOpen}>
+                <aside id="integration-filters" className="mkt-sidebar" data-open={mobileFiltersOpen} aria-label="Integration filters">
                   <div className="mkt-filter-group">
                     <span className="mkt-filter-label">Sort by</span>
                     <select
@@ -746,7 +735,7 @@ export function ConnectMarketplaceClient({
                       onChange={(e) => setSort(e.target.value as "recommended" | "actions" | "name")}
                       aria-label="Sort integrations"
                     >
-                      <option value="recommended">Popular & Recommended</option>
+                      <option value="recommended">Popular apps</option>
                       <option value="actions">Most Tools</option>
                       <option value="name">Name (A–Z)</option>
                     </select>
@@ -930,7 +919,7 @@ export function ConnectMarketplaceClient({
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          onClick={() => handleAccountPatch(acc.id, { action: "revoke" }, "Account disconnected")}
+                          onClick={() => { if (window.confirm(`Disconnect ${acc.label}? AI assistants will lose access.`)) void handleAccountPatch(acc.id, { action: "revoke" }, "Account disconnected"); }}
                         >
                           Disconnect
                         </button>
@@ -1047,7 +1036,7 @@ export function ConnectMarketplaceClient({
                   gap: 12,
                 }}
               >
-                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Add Custom MCP Server or API</h2>
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Add custom integration Server or API</h2>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                   <label className="field">
                     <span>Connector name</span>
@@ -1229,9 +1218,10 @@ export function ConnectMarketplaceClient({
       <AppDetailDrawer
         app={selectedApp}
         accounts={accounts}
+        providers={providers}
         projects={projects}
         bindings={bindings}
-        onClose={() => setSelectedApp(null)}
+        onClose={closeApp}
         onChanged={reloadWorkspaceState}
       />
 

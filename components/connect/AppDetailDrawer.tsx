@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppLogo } from "@/components/connect/AppLogo";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
@@ -9,19 +9,41 @@ import type {
   ConnectAuthMethod,
   ConnectCatalogApp,
   ConnectProjectBinding,
+  ConnectProviderRecord,
   SafeConnectAccount,
 } from "@/lib/connect/types";
 
 const AUTH_LABEL: Record<string, string> = {
-  oauth2: "OAuth 2.0",
+  oauth2: "Existing OAuth access token",
+  remote_mcp_oauth: "Existing MCP access token",
   api_key: "API Key",
-  bearer: "Bearer Token",
-  pat: "Personal Access Token",
+  bearer: "Access token",
+  pat: "Personal access token",
   composio_managed: "Managed OAuth",
   nango_managed: "Managed OAuth",
   service_account: "Service Account",
   none: "Open / No Auth",
 };
+
+const KEY_LINKS: Record<string, string> = {
+  github: "https://github.com/settings/tokens",
+  openai: "https://platform.openai.com/api-keys",
+  anthropic: "https://console.anthropic.com/settings/keys",
+  linear: "https://linear.app/settings/api",
+  notion: "https://www.notion.so/my-integrations",
+  stripe: "https://dashboard.stripe.com/apikeys",
+  vercel: "https://vercel.com/account/tokens",
+};
+const isManaged = (method: ConnectAuthMethod) => method === "composio_managed" || method === "nango_managed";
+function managedReady(method: ConnectAuthMethod, providers: ConnectProviderRecord[]) {
+  const kind = method === "composio_managed" ? "composio" : method === "nango_managed" ? "nango" : null;
+  return !!kind && providers.some(p => p.kind === kind && p.configured && p.enabled);
+}
+function defaultAuth(app: ConnectCatalogApp, providers: ConnectProviderRecord[]): ConnectAuthMethod {
+  return app.authMethods.find(m => managedReady(m, providers)) ??
+    app.authMethods.find(m => m === "pat" || m === "api_key") ??
+    app.authMethods.find(m => !isManaged(m)) ?? app.authMethods[0] ?? "bearer";
+}
 
 const SOURCE_LABEL: Record<string, string> = {
   native: "UNRIFT Official",
@@ -42,6 +64,7 @@ export interface SimpleProject {
 export function AppDetailDrawer({
   app,
   accounts,
+  providers,
   projects,
   bindings,
   onClose,
@@ -49,12 +72,15 @@ export function AppDetailDrawer({
 }: {
   app: ConnectCatalogApp | null;
   accounts: SafeConnectAccount[];
+  providers: ConnectProviderRecord[];
   projects: SimpleProject[];
   bindings: ConnectProjectBinding[];
   onClose: () => void;
   onChanged: () => Promise<void> | void;
 }) {
   const toast = useToast();
+  const drawerRef = useRef<HTMLElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
   const [detail, setDetail] = useState<ConnectCatalogApp | null>(app);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [actionSearch, setActionSearch] = useState("");
@@ -81,10 +107,13 @@ export function AppDetailDrawer({
     setSecretValue("");
     if (app) {
       setLabel(`${app.name} Account`);
-      setAuthMethod(app.authMethods[0] ?? "bearer");
+      setAuthMethod(defaultAuth(app, providers));
+      setAccountIdentifier("");
+      setVerifyOnConnect(true);
+      setAccessMode("read_only");
       setEndpointValue(app.remoteMcpUrl ?? app.apiBaseUrl ?? "");
     }
-  }, [app]);
+  }, [app, providers]);
 
   useEffect(() => {
     if (!app) return;
@@ -112,12 +141,26 @@ export function AppDetailDrawer({
 
   useEffect(() => {
     if (!app) return;
+    previousFocus.current = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const timer = window.setTimeout(() => drawerRef.current?.querySelector<HTMLElement>("button")?.focus(), 30);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !submitting) onClose();
+      if (e.key !== "Tab" || !drawerRef.current) return;
+      const focusable = Array.from(drawerRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary")).filter(el => el.getClientRects().length > 0);
+      if (!focusable.length) return;
+      if (e.shiftKey && document.activeElement === focusable[0]) { e.preventDefault(); focusable.at(-1)?.focus(); }
+      else if (!e.shiftKey && document.activeElement === focusable.at(-1)) { e.preventDefault(); focusable[0]?.focus(); }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [app, onClose]);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKey);
+      window.clearTimeout(timer);
+      previousFocus.current?.focus();
+    };
+  }, [app, onClose, submitting]);
 
   const appAccounts = useMemo(
     () => (detail ? accounts.filter((a) => a.appSlug === detail.slug && a.status !== "revoked") : []),
@@ -139,11 +182,16 @@ export function AppDetailDrawer({
   if (!detail) return null;
 
   const sources = detail.sources?.length ? detail.sources : [detail.providerKind];
-  const toolCount = Math.max(detail.actionCount, detail.actions.length);
+  const verifiedAccounts = appAccounts.filter(a => a.status === "connected");
+  const managed = isManaged(authMethod);
+  const needsSecret = !managed && authMethod !== "none";
+  const methodUnavailable = managed && !managedReady(authMethod, providers);
+  const credentialLink = KEY_LINKS[detail.slug] ?? detail.docsUrl;
+  const endpointNeeded = !detail.apiBaseUrl && !detail.remoteMcpUrl && !managed;
 
   async function handleConnect(e: React.FormEvent) {
     e.preventDefault();
-    if (!detail) return;
+    if (!detail || methodUnavailable) return;
     setSubmitting(true);
     try {
       const payload: Record<string, unknown> = {
@@ -162,7 +210,7 @@ export function AppDetailDrawer({
       } else if (secretValue.trim()) {
         payload.accessToken = secretValue.trim();
       }
-      if (endpointValue.trim()) {
+      if (!managed && endpointValue.trim()) {
         payload.endpointUrl = endpointValue.trim();
       }
 
@@ -175,6 +223,7 @@ export function AppDetailDrawer({
         error?: string;
         redirectUrl?: string;
         verification?: { ok: boolean; detail: string } | null;
+        account?: SafeConnectAccount;
       };
       if (!res.ok) {
         throw new Error(json.error ?? "Failed to connect integration");
@@ -184,9 +233,9 @@ export function AppDetailDrawer({
         return;
       }
       toast({
-        title: `${detail.name} connected`,
-        message: json.verification ? json.verification.detail : "Credentials encrypted and ready for AI assistants.",
-        kind: json.verification && !json.verification.ok ? "info" : "success",
+        title: json.verification?.ok ? `${detail.name} connected` : `${detail.name} account saved`,
+        message: json.verification ? json.verification.detail : "Credentials saved. Verify the account before relying on its connection.",
+        kind: json.verification?.ok ? "success" : "info",
       });
       setShowConnectForm(false);
       setSecretValue("");
@@ -269,45 +318,27 @@ export function AppDetailDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <aside className="mkt-drawer">
+      <aside className="mkt-drawer" ref={drawerRef}>
         <div className="mkt-drawer-header">
           <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 0 }}>
             <AppLogo slug={detail.slug} name={detail.name} logoUrl={detail.logoUrl} size={48} />
             <div style={{ minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 650, color: "var(--text)" }}>{detail.name}</h2>
-                {appAccounts.length > 0 ? (
+                {verifiedAccounts.length > 0 ? (
                   <span className="mkt-status-dot" data-state="connected">
-                    Connected ({appAccounts.length})
+                    Connected ({verifiedAccounts.length})
                   </span>
                 ) : null}
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, flexWrap: "wrap", fontSize: 12, color: "var(--text-muted)" }}>
-                <span>{sources.map((s) => SOURCE_LABEL[s] ?? s).join(" · ")}</span>
-                {toolCount > 0 ? <span>· {toolCount} tools</span> : null}
-                {detail.docsUrl ? (
-                  <a
-                    href={detail.docsUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ color: "var(--accent)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 3 }}
-                  >
-                    Docs <Icon name="external" size={11} />
-                  </a>
-                ) : null}
-              </div>
+              <div style={{ marginTop: 5, fontSize: 13, color: "var(--text-muted)" }}>{verifiedAccounts.length ? "Ready for your workspace" : "Connect an account"}</div>
             </div>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => setShowConnectForm((v) => !v)}
-            >
-              <Icon name="plug" size={13} />
-              {appAccounts.length > 0 ? "Add account" : "Connect"}
-            </button>
+            {!showConnectForm ? <button type="button" className="btn btn-primary" onClick={() => setShowConnectForm(true)}>
+              <Icon name="plug" size={14} /> {appAccounts.length > 0 ? "Add account" : "Connect"}
+            </button> : null}
             <button type="button" className="btn btn-ghost btn-sm" aria-label="Close" onClick={onClose}>
               <Icon name="close" size={15} />
             </button>
@@ -319,136 +350,46 @@ export function AppDetailDrawer({
             {detail.description || `${detail.name} integration for workspace and AI assistant workflows.`}
           </p>
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {detail.authMethods.map((m) => (
-              <span
-                key={m}
-                style={{
-                  fontSize: 11.5,
-                  padding: "3px 9px",
-                  borderRadius: 999,
-                  background: "var(--surface-2)",
-                  border: "1px solid var(--border)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {AUTH_LABEL[m] ?? m}
-              </span>
-            ))}
-            {detail.remoteMcpUrl ? (
-              <span
-                style={{
-                  fontSize: 11.5,
-                  padding: "3px 9px",
-                  borderRadius: 999,
-                  background: "var(--accent-soft)",
-                  border: "1px solid var(--accent-line)",
-                  color: "var(--accent)",
-                }}
-              >
-                Remote MCP
-              </span>
-            ) : null}
-          </div>
-
           {showConnectForm ? (
-            <form
-              onSubmit={handleConnect}
-              style={{
-                padding: 16,
-                borderRadius: "var(--radius-lg)",
-                border: "1px solid var(--border-strong)",
-                background: "var(--surface-raised)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 12,
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong style={{ fontSize: 13.5 }}>Connect {detail.name}</strong>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowConnectForm(false)}>
-                  Cancel
-                </button>
+            <form onSubmit={handleConnect} className="mkt-connect-form">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                <strong style={{ fontSize: 16 }}>Connect {detail.name}</strong>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowConnectForm(false)} disabled={submitting}>Cancel</button>
               </div>
-
-              <div className="form-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                <label className="field">
-                  <span>Account label</span>
-                  <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={`${detail.name} Account`} required />
-                </label>
-                <label className="field">
-                  <span>Authentication method</span>
-                  <select value={authMethod} onChange={(e) => setAuthMethod(e.target.value as ConnectAuthMethod)}>
-                    {detail.authMethods.map((m) => (
-                      <option key={m} value={m}>
-                        {AUTH_LABEL[m] ?? m}
-                      </option>
-                    ))}
-                    {!detail.authMethods.includes("bearer") ? <option value="bearer">Bearer Token</option> : null}
-                    {!detail.authMethods.includes("api_key") ? <option value="api_key">API Key</option> : null}
-                  </select>
-                </label>
-              </div>
-
-              {authMethod !== "composio_managed" && authMethod !== "nango_managed" && authMethod !== "none" ? (
-                <label className="field">
-                  <span>{authMethod === "api_key" ? "API key" : "Access / Personal token"}</span>
-                  <input
-                    type="password"
-                    value={secretValue}
-                    onChange={(e) => setSecretValue(e.target.value)}
-                    placeholder="Paste credential securely"
-                    required={authMethod === "api_key" || authMethod === "bearer"}
-                  />
-                </label>
-              ) : null}
-
-              {(detail.remoteMcpUrl || detail.apiBaseUrl) ? (
-                <label className="field">
-                  <span>Endpoint URL</span>
-                  <input
-                    type="url"
-                    value={endpointValue}
-                    onChange={(e) => setEndpointValue(e.target.value)}
-                    placeholder="https://..."
-                  />
-                </label>
-              ) : null}
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                <label className="field">
-                  <span>Account handle / email (optional)</span>
-                  <input
-                    value={accountIdentifier}
-                    onChange={(e) => setAccountIdentifier(e.target.value)}
-                    placeholder="org or user@domain.com"
-                  />
-                </label>
-                <label className="field">
-                  <span>Assistant permission</span>
-                  <select value={accessMode} onChange={(e) => setAccessMode(e.target.value as ConnectAccessMode)}>
-                    <option value="read_only">Read-only</option>
-                    <option value="read_write">Read & Write</option>
-                    <option value="full">Full Access</option>
-                  </select>
-                </label>
-              </div>
-
-              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--text-secondary)" }}>
-                <input
-                  type="checkbox"
-                  checked={verifyOnConnect}
-                  onChange={(e) => setVerifyOnConnect(e.target.checked)}
-                />
-                Verify connection immediately after saving
-              </label>
-
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                <button type="submit" className="btn btn-primary btn-sm" disabled={submitting}>
-                  {submitting ? "Connecting..." : authMethod === "composio_managed" || authMethod === "nango_managed" ? "Authorize via OAuth" : "Save & Connect"}
-                </button>
-              </div>
+              {methodUnavailable ? (
+                <div className="ws-banner">Managed sign-in needs its provider backend configured in Integration Settings. Choose another supported method below if available.</div>
+              ) : managed ? (
+                <p style={{ color: "var(--text-secondary)" }}>Continue to the provider's secure authorization page. The account will be marked connected only after verification.</p>
+              ) : needsSecret ? (
+                <div className="field">
+                  <label htmlFor="integration-credential" className="field-label">{AUTH_LABEL[authMethod] ?? "Credential"}</label>
+                  <input id="integration-credential" type="password" autoComplete="off" value={secretValue} onChange={(e) => setSecretValue(e.target.value)} placeholder="Enter your credential" required />
+                  {credentialLink ? <small><a style={{ color: "var(--accent)", display: "inline-flex", alignItems: "center", gap: 5 }} href={credentialLink} target="_blank" rel="noreferrer">Get a credential <Icon name="external" size={11} /></a></small> : null}
+                </div>
+              ) : (
+                <p style={{ color: "var(--text-secondary)" }}>This integration does not require an account credential.</p>
+              )}
+              {endpointNeeded ? <label className="field"><span>Service address</span><input type="url" required value={endpointValue} onChange={(e) => setEndpointValue(e.target.value)} placeholder="https://…" /></label> : null}
+              <details className="mkt-advanced">
+                <summary>Connection options</summary>
+                {detail.requiresCustomOAuthNote ? <p className="field-hint">{detail.requiresCustomOAuthNote}</p> : null}
+                <div className="form-grid" style={{ display: "grid", gap: 12 }}>
+                  <label className="field"><span>Account name</span><input value={label} onChange={(e) => setLabel(e.target.value)} /></label>
+                  <label className="field"><span>Connection method</span><select value={authMethod} onChange={(e) => { setAuthMethod(e.target.value as ConnectAuthMethod); setSecretValue(""); }}>
+                    {detail.authMethods.map(m => <option key={m} value={m}>{AUTH_LABEL[m] ?? m}{isManaged(m) && !managedReady(m, providers) ? " (setup required)" : ""}</option>)}
+                  </select></label>
+                  {!managed && !endpointNeeded ? <label className="field"><span>Endpoint URL</span><input type="url" value={endpointValue} onChange={(e) => setEndpointValue(e.target.value)} /></label> : null}
+                  <label className="field"><span>Account handle / email (optional)</span><input value={accountIdentifier} onChange={(e) => setAccountIdentifier(e.target.value)} /></label>
+                  {!managed ? <label className="field"><span>Assistant access</span><select value={accessMode} onChange={(e) => setAccessMode(e.target.value as ConnectAccessMode)}><option value="read_only">Read-only</option><option value="read_write">Read & Write</option><option value="all_assistants">All authorized assistants</option></select></label> : <p style={{ fontSize: 12, color: "var(--text-muted)" }}>Review assistant access after authorization in account management.</p>}
+                  <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={verifyOnConnect} onChange={(e) => setVerifyOnConnect(e.target.checked)} /> Verify after saving</label>
+                </div>
+              </details>
+              <button type="submit" className="btn btn-primary" disabled={submitting || methodUnavailable}>
+                {submitting ? "Connecting…" : managed ? "Continue to authorization" : "Connect account"}
+              </button>
             </form>
+          ) : !appAccounts.length ? (
+            <div className="ws-card"><h3 className="ws-card-title">Bring {detail.name} into your workspace</h3><p style={{ color: "var(--text-muted)", marginTop: 8 }}>Connect an account to grant access to your authorized AI assistants. You can manage or disconnect it at any time.</p></div>
           ) : null}
 
           {appAccounts.length > 0 ? (
@@ -515,7 +456,7 @@ export function AppDetailDrawer({
                           type="button"
                           className="btn btn-ghost btn-sm"
                           disabled={busy}
-                          onClick={() => handleAccountAction(acc.id, { action: "revoke" }, "Account disconnected")}
+                          onClick={() => { if (window.confirm(`Disconnect ${acc.label}? AI assistants will lose access.`)) void handleAccountAction(acc.id, { action: "revoke" }, "Account disconnected"); }}
                         >
                           Disconnect
                         </button>
@@ -527,14 +468,13 @@ export function AppDetailDrawer({
                       <select
                         value={acc.accessMode}
                         disabled={busy}
-                        onChange={(e) =>
-                          handleAccountAction(acc.id, { accessMode: e.target.value }, "Access policy updated")
-                        }
+                        onChange={(e) => { const mode = e.target.value; if (mode === "read_only" || window.confirm(`Change assistant access for ${acc.label}?`)) void handleAccountAction(acc.id, { accessMode: mode }, "Access policy updated"); }}
                         style={{ fontSize: 12, padding: "3px 8px" }}
                       >
                         <option value="read_only">Read-only</option>
                         <option value="read_write">Read & Write</option>
-                        <option value="full">Full Access</option>
+                        <option value="all_assistants">All authorized assistants</option>
+                        {!(["read_only","read_write","all_assistants"] as string[]).includes(acc.accessMode) ? <option value={acc.accessMode}>{acc.accessMode.replaceAll("_"," ")}</option> : null}
                       </select>
 
                       {projects.length > 0 ? (
@@ -592,6 +532,9 @@ export function AppDetailDrawer({
             </section>
           ) : null}
 
+          <details className="mkt-advanced"><summary>Advanced · capabilities and documentation</summary>
+            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{sources.map(s => SOURCE_LABEL[s] ?? s).join(" · ")} {detail.docsUrl ? <a href={detail.docsUrl} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}> · Documentation</a> : null}</div>
+            <div style={{ fontSize: 12, color: "var(--text-muted)", overflowWrap: "anywhere" }}>{detail.apiBaseUrl || detail.remoteMcpUrl || ""}</div>
           <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
               <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "var(--text-secondary)" }}>
@@ -700,7 +643,7 @@ export function AppDetailDrawer({
                 })}
               </div>
             )}
-          </section>
+          </section></details>
         </div>
       </aside>
     </div>

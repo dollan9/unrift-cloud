@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AgentAvatar } from "@/components/agents/AgentAvatar";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
@@ -80,6 +80,10 @@ export function ConnectAgentModal({
   onAgentConnected: (agent: AgentRecord) => void;
 }) {
   const toast = useToast();
+  const modalRef = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const [step, setStep] = useState<Step>("provider");
   const [selectedId, setSelectedId] = useState<AgentPlatformId>("chatgpt-dots");
   const [accessProfile, setAccessProfile] = useState<PermissionProfile>("full_workspace");
@@ -112,12 +116,31 @@ export function ConnectAgentModal({
 
   useEffect(() => {
     if (!open) return;
+    previousFocus.current = document.activeElement as HTMLElement | null;
+    const oldOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") { e.preventDefault(); closeRef.current(); }
+      if (e.key !== "Tab" || !modalRef.current) return;
+      const focusable = Array.from(modalRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary")).filter(el => el.getClientRects().length > 0);
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = oldOverflow;
+      document.removeEventListener("keydown", onKey);
+      previousFocus.current?.focus();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => modalRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"],button:not([disabled])')?.focus(), 30);
+    return () => window.clearTimeout(timer);
+  }, [open, step]);
 
   // Real backend polling while waiting for the agent to enroll itself
   useEffect(() => {
@@ -273,7 +296,7 @@ export function ConnectAgentModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cag-modal">
+      <div className="cag-modal" ref={modalRef}>
         {/* ── STEP 1: CHOOSE PROVIDER ────────────────────────────────────── */}
         {step === "provider" ? (
           <>
@@ -383,11 +406,13 @@ export function ConnectAgentModal({
             >
               {creating ? "Preparing secure connection…" : AGENT_CONNECTOR_SETUP[selectedId].preferred === "api-key" ? "Create API key →" : "Continue →"}
             </button>
-            <p className="hint">{AGENT_CONNECTOR_SETUP[selectedId].label}: {AGENT_CONNECTOR_SETUP[selectedId].instruction}</p>
-            <button type="button" className="btn btn-secondary btn-sm" disabled={creating}
-              onClick={AGENT_CONNECTOR_SETUP[selectedId].preferred === "api-key" ? createInvitation : issueConnectorKey}>
-              {AGENT_CONNECTOR_SETUP[selectedId].preferred === "api-key" ? "Use self-registration invitation instead" : "Use API key / custom connector instead"}
-            </button>
+            <details className="mkt-advanced"><summary>Other connection options</summary>
+              <p className="hint">{AGENT_CONNECTOR_SETUP[selectedId].label}: {AGENT_CONNECTOR_SETUP[selectedId].instruction}</p>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={creating}
+                onClick={AGENT_CONNECTOR_SETUP[selectedId].preferred === "api-key" ? createInvitation : issueConnectorKey}>
+                {AGENT_CONNECTOR_SETUP[selectedId].preferred === "api-key" ? "Use self-registration invitation instead" : "Use API key / custom connector instead"}
+              </button>
+            </details>
           </>
         ) : null}
 

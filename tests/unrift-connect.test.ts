@@ -143,6 +143,30 @@ describe("UNRIFT Connect — Security, Custody, Providers & Cross-Assistant E2E"
     expect(assertSafeExternalUrl("https://api.github.com/user").hostname).toBe("api.github.com");
   });
 
+  it("never claims a live connection when only credentials are saved or no read probe exists", async () => {
+    const store = resetConnectStoreForTests(true);
+    const account = await store.createOrConnectAccount({
+      appSlug: "fixture-no-probe",
+      appName: "Fixture without read probe",
+      providerKind: "custom_http",
+      label: "Unverified fixture",
+      authMethod: "bearer",
+      secrets: { accessToken: "fixture-token" },
+      status: "authorization_required",
+    });
+    const check = await connectVerifyAccount(store, OWNER_PRINCIPAL, account.id, true);
+    expect(check.ok).toBe(false);
+    expect(check.status).toBe("authorization_required");
+    expect((await store.getAccountInternal(account.id))?.lastVerifiedAt).toBeNull();
+    await store.recordAccountUsage(account.id, true);
+    expect((await store.getAccountInternal(account.id))?.status).toBe("connected");
+    expect((await store.getAccountInternal(account.id))?.lastVerifiedAt).toBeTruthy();
+    await store.revokeAccount(account.id);
+    // A racing successful response cannot revive a revoked account.
+    await store.recordAccountUsage(account.id, true);
+    expect((await store.getAccountInternal(account.id))?.status).toBe("revoked");
+  });
+
   it("parses OpenAPI 3.x spec into typed actions and enforces idempotency & output redaction", async () => {
     const store = resetConnectStoreForTests(true);
     const spec = {

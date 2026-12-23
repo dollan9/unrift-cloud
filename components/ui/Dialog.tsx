@@ -49,9 +49,9 @@ export function Dialog({
       if (event.key !== "Tab" || !dialogRef.current) return;
       const focusables = Array.from(
         dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]',
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary',
         ),
-      );
+      ).filter(el => el.getClientRects().length > 0);
       if (!focusables.length) return;
       const first = focusables[0]!;
       const last = focusables[focusables.length - 1]!;

@@ -1531,6 +1531,10 @@ export class ConnectStore {
           a.lastError = error ? redactSecrets(error) : a.lastError;
         } else {
           a.lastError = null;
+          if (a.enabled && !["revoked", "disabled", "expired"].includes(a.status)) {
+            a.status = "connected";
+            a.lastVerifiedAt = now;
+          }
         }
         a.updatedAt = now;
       }
@@ -1542,6 +1546,8 @@ export class ConnectStore {
            request_count = request_count + 1,
            error_count = error_count + $3,
            last_error = CASE WHEN $3 = 1 THEN $4 ELSE NULL END,
+           status = CASE WHEN $3 = 0 AND enabled AND status NOT IN ('revoked','disabled','expired') THEN 'connected' ELSE status END,
+           last_verified_at = CASE WHEN $3 = 0 AND enabled AND status NOT IN ('revoked','disabled','expired') THEN NOW() ELSE last_verified_at END,
            updated_at = NOW()
        WHERE workspace_id = $1 AND id = $2`,
       [DEFAULT_WS, accountId, ok ? 0 : 1, error ? redactSecrets(error).slice(0, 500) : null],

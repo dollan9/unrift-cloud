@@ -171,7 +171,7 @@ export function AgentsDirectoryClient({
     <>
       <PageHeader
         title="Agents"
-        subtitle="Manage your autonomous AI workforce with persistent identities, scoped cloud access, and shared intelligence."
+        subtitle="Your AI team, their work, and what they can access."
       >
         {isOwner ? (
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setConnectOpen(true)}>
@@ -185,7 +185,7 @@ export function AgentsDirectoryClient({
         {/* Workforce KPI strip */}
         <div className="agt-metrics">
           <div className="agt-metric-card">
-            <span className="agt-metric-label">Registered agents</span>
+            <span className="agt-metric-label">Team members</span>
             <span className="agt-metric-value">{agents.length.toLocaleString("en-US")}</span>
           </div>
           <div className="agt-metric-card">
@@ -193,11 +193,11 @@ export function AgentsDirectoryClient({
             <span className="agt-metric-value">{activeCount.toLocaleString("en-US")}</span>
           </div>
           <div className="agt-metric-card">
-            <span className="agt-metric-label">Active / idle</span>
+            <span className="agt-metric-label">Online & idle</span>
             <span className="agt-metric-value">{connectedCount.toLocaleString("en-US")}</span>
           </div>
           <div className="agt-metric-card">
-            <span className="agt-metric-label">Pending requests</span>
+            <span className="agt-metric-label">Needs approval</span>
             <span className="agt-metric-value">{requests.length.toLocaleString("en-US")}</span>
           </div>
         </div>
@@ -274,10 +274,12 @@ export function AgentsDirectoryClient({
               style={{ height: 34, fontSize: 13 }}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search agents by name, ID, provider, or role..."
+              placeholder="Search your team…" aria-label="Search agents"
             />
           </div>
 
+          <details className="agt-filter-menu"><summary className="btn btn-secondary"><Icon name="settings" size={14} /> Filters</summary>
+          <div className="agt-filter-pop">
           <select value={providerFilter} onChange={(e) => setProviderFilter(e.target.value)} aria-label="Filter by provider">
             <option value="all">All providers</option>
             <option value="openai">OpenAI (Dots)</option>
@@ -319,6 +321,7 @@ export function AgentsDirectoryClient({
             <option value="created">Newest</option>
           </select>
 
+          </div></details>
           <div className="mkt-tabs" role="group" aria-label="View mode">
             <button type="button" className="mkt-tab" style={{ padding: "4px 8px" }} data-active={viewMode === "grid"} onClick={() => setViewMode("grid")} aria-label="Grid view">
               <Icon name="board" size={13} />
@@ -365,18 +368,18 @@ export function AgentsDirectoryClient({
             {filtered.map((a) => {
               const taskCount = (taskCountByAssistant[a.assistantId ?? ""] ?? 0) + (taskCountByAssistant[a.id] ?? 0);
               const projectCount = a.allowedProjectIds === null ? projects.length : a.allowedProjectIds.length;
-              const capCount = Object.values(a.capabilityProfile).filter(Boolean).length;
+
               return (
                 <Link key={a.id} href={`/agents/${encodeURIComponent(a.id)}`} className="agt-card">
                   <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                      <AgentAvatar name={a.name} agentId={a.id} platformId={a.platformId} avatarUrl={a.avatarUrl} size={44} />
+                      <AgentAvatar name={a.name} agentId={a.id} platformId={a.platformId} avatarUrl={a.avatarUrl} size={54} />
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 14.5, fontWeight: 650, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                           {a.name}
                         </div>
                         <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          {a.role} · {a.platformLabel}
+                          {a.role} · {a.providerName}
                         </div>
                       </div>
                     </div>
@@ -386,18 +389,13 @@ export function AgentsDirectoryClient({
                   </div>
 
                   <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.45, color: "var(--text-secondary)", minHeight: 36 }}>
-                    {a.description || `${a.providerName} autonomous worker (${a.id}).`}
+                    {a.description || "Ready to collaborate on your workspace."}
                   </p>
 
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                    <span className="agt-badge" data-tone={authTone(a.authState)}>
-                      {a.authState}
-                    </span>
+                    {a.authState !== "authorized" ? <span className="agt-badge" data-tone={authTone(a.authState)}>{a.authState}</span> : null}
                     <span className="agt-badge" data-tone="neutral">
                       {a.permissionProfile === "full_workspace" ? "Full Access" : a.permissionProfile}
-                    </span>
-                    <span className="agt-badge" data-tone="neutral">
-                      {capCount}/11 caps
                     </span>
                   </div>
 
@@ -417,12 +415,13 @@ export function AgentsDirectoryClient({
                       <div style={{ color: "var(--text-secondary)", marginTop: 1 }}>{fmtDate(a.lastActivityAt)}</div>
                     </div>
                     <div>
-                      <div>Scope & queue</div>
+                      <div>Assigned work</div>
                       <div style={{ color: "var(--text-secondary)", marginTop: 1 }}>
-                        {projectCount} proj · {taskCount} tasks{a.currentTaskId ? " · busy" : ""}
+                        {projectCount} projects · {taskCount} tasks{a.currentTaskId ? " · Working" : ""}
                       </div>
                     </div>
                   </div>
+                  <span className="agt-manage">Manage agent <Icon name="chevron-right" size={14} /></span>
                 </Link>
               );
             })}

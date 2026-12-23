@@ -124,9 +124,9 @@ export default async function HomePage() {
             <span className="ws-kpi-sub">{projects.filter((p) => p.favorite).length} pinned</span>
           </Link>
           <Link href="/tasks" className="ws-kpi" style={{ textDecoration: "none" }}>
-            <span className="ws-kpi-label">Tasks in progress <Icon name="tasks" size={13} /></span>
+            <span className="ws-kpi-label">Work in progress <Icon name="tasks" size={13} /></span>
             <span className="ws-kpi-value">{inProgressTasks.length}</span>
-            <span className="ws-kpi-sub">{completedTasks.length} verified/done · {blockedTasks.length} blocked</span>
+            <span className="ws-kpi-sub">{completedTasks.length} completed · {blockedTasks.length} blocked</span>
           </Link>
           <Link href="/automations" className="ws-kpi" style={{ textDecoration: "none" }}>
             <span className="ws-kpi-label">Pending approvals <Icon name="shield" size={13} /></span>
@@ -144,7 +144,7 @@ export default async function HomePage() {
               {adapterData.overview?.storage
                 ? `of ${formatBytes(adapterData.overview.storage.totalBytes, 0)}`
                 : adapterData.error
-                  ? "Upstream unavailable"
+                  ? "Storage unavailable"
                   : "Not connected"}
             </span>
           </Link>
@@ -159,7 +159,7 @@ export default async function HomePage() {
             {projects.length === 0 ? (
               <div className="ws-empty" style={{ padding: "20px 14px" }}>
                 <h3>No projects yet</h3>
-                <p>Create a project to unlock tasks, milestones, channels, checkpoints, and cross-assistant handoffs.</p>
+                <p>Create a project to organize work and give your AI team a shared starting point.</p>
                 <Link href="/projects?new=1" className="btn btn-primary btn-sm">Create first project</Link>
               </div>
             ) : (
@@ -197,11 +197,13 @@ export default async function HomePage() {
 
           <section className="ws-card">
             <div className="ws-card-head">
-              <h2 className="ws-card-title"><Icon name="activity" size={14} /> Component Health</h2>
-              <Link href="/settings#connection" className="btn btn-secondary btn-sm">Diagnostics</Link>
+              <h2 className="ws-card-title"><Icon name="activity" size={14} /> Workspace health</h2>
+              <Link href="/settings#connection" className="btn btn-secondary btn-sm">Details</Link>
             </div>
             {sysHealth ? (
-              <div>
+              <div><div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 15 }}><span className={pillClass(sysHealth.components.some(c => c.status !== "healthy") ? "degraded" : "healthy")}><Icon name="activity" size={14} /> {sysHealth.components.some(c => c.status !== "healthy") ? `${sysHealth.components.filter(c => c.status !== "healthy").length} service(s) need attention` : "All services healthy"}</span></div>
+              <p style={{ color: "var(--text-muted)", lineHeight: 1.6, marginBottom: 14 }}>Keep track of connectivity, synchronization and storage in one place.</p>
+              <details className="mkt-advanced"><summary>Check workspace services</summary><div>
                 {sysHealth.components.map((c) => (
                   <div className="health-row" key={c.id}>
                     <div>
@@ -213,9 +215,9 @@ export default async function HomePage() {
                     </span>
                   </div>
                 ))}
-              </div>
+              </div></details></div>
             ) : (
-              <p className="empty-line">Health probe unavailable.</p>
+              <p className="empty-line">Workspace health is currently unavailable.</p>
             )}
           </section>
         </div>
@@ -223,7 +225,7 @@ export default async function HomePage() {
         <div className="ws-grid-2">
           <section className="ws-card">
             <div className="ws-card-head">
-              <h2 className="ws-card-title"><Icon name="alert" size={14} /> Attention & Blockers</h2>
+              <h2 className="ws-card-title"><Icon name="alert" size={14} /> Needs attention</h2>
               <Link href="/tasks" className="btn btn-secondary btn-sm">Tasks</Link>
             </div>
             {blockedTasks.length === 0 && pendingApprovals.length === 0 ? (

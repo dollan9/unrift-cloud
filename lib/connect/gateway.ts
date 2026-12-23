@@ -570,14 +570,14 @@ export async function connectVerifyAccount(
       };
     }
 
-    // For apps whose actions all require parameters or are managed upstream, validate credential presence & expiry
+    // No parameter-free probe exists. Check expiry, but never claim a successful live connection without a provider response.
     const expired = internal.tokenExpiresAt && Date.parse(internal.tokenExpiresAt) <= Date.now();
     if (expired) {
       await store.updateAccount(accountId, { status: "expired", lastError: "Token expired" });
       return { ok: false, status: "expired", latencyMs: Date.now() - t0, detail: "Access token expired; reauthorization required." };
     }
-    await store.updateAccount(accountId, { status: "connected", lastVerifiedAt: new Date().toISOString(), lastError: null });
-    return { ok: true, status: "connected", latencyMs: Date.now() - t0, detail: "Credentials validated and ready." };
+    await store.updateAccount(accountId, { status: "authorization_required", lastVerifiedAt: null, lastError: null });
+    return { ok: false, status: "authorization_required", latencyMs: Date.now() - t0, detail: "Account saved. This integration needs a successful provider action to verify its connection." };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Verification failed";
     const isAuth = err instanceof WorkspaceError && err.status === 401;
