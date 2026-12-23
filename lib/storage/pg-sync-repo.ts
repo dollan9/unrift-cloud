@@ -1,3 +1,5 @@
+import {NATIVE_KINDS,nativeSchema,projectNative,parentNativeKind} from "./native-recovery";
+import {markedPrivate} from "@/lib/knowledge-archive/contract";
 import {pgPayload,pgIndexText,requirePgIdentifier} from "./pg-unicode";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -342,6 +344,7 @@ export async function pgSearchEntities(
     projectId?: string;
     types?: string[];
     allowedProjectIds?: string[] | null;
+    allowedNativeKinds?: string[];
     limit?: number;
   } = {},
 ): Promise<GlobalSearchResult[]> {
@@ -367,6 +370,10 @@ export async function pgSearchEntities(
     if (opts.allowedProjectIds !== undefined && opts.allowedProjectIds !== null) {
       params.push(opts.allowedProjectIds);
       conditions.push(`(project_id IS NULL OR project_id = ANY($${params.length}::text[]))`);
+    }
+    if(opts.allowedNativeKinds){
+      params.push(NATIVE_KINDS.filter(k=>!opts.allowedNativeKinds!.includes(k)));
+      conditions.push(`NOT (entity_type = ANY($${params.length}::text[]))`);
     }
     if (opts.types && opts.types.length > 0) {
       const mapped = opts.types.map((t) => canonicalEntityType(t));
@@ -414,7 +421,7 @@ export async function pgSearchEntities(
       const p = r.payload ?? {};
       const type = r.entity_type === "document" ? "doc" : r.entity_type;
       let title = String(p.title ?? p.name ?? p.label ?? r.entity_id);
-      let snippet = String(p.summary ?? p.objective ?? p.description ?? p.content ?? p.body ?? p.currentState ?? "").slice(0, 140);
+      let snippet = String(p.summary ?? p.objective ?? p.description ?? p.content ?? p.body ?? p.currentState ?? p.body_md ?? p.vision_summary ?? p.goal ?? p.purpose ?? "").slice(0, 140);
       let href = "/";
       if (type === "project") {
         href = `/projects/${r.entity_id}`;
@@ -544,6 +551,7 @@ export async function pgResolveConflict(
     if ((row as {duplicate_of?:string}).duplicate_of) throw new WorkspaceError("CONFLICT","This entry is an exact replay. Review the original conflict instead.",409);
     if (row.resolved) throw new WorkspaceError("CONFLICT","This conflict is already resolved.",409);
     if (resolution === "merged") throw new WorkspaceError("VALIDATION","Save the explicit merged entity using its current version first.",400);
+    if (resolution === "accept_client" && nativeSchema(row.entity_type)) throw new WorkspaceError("VALIDATION","Reviewed native records must be resubmitted with their current version through the validated sync route.",400);
     if (resolution === "accept_client" && row.client_payload) {
       const current = await pgGetEntityById(row.entity_type,row.entity_id,{workspaceId,client,forUpdate:true,includeDeleted:true});
       if (current?.version !== row.server_version) throw new WorkspaceError("VERSION_CONFLICT","The server record changed again; review its current version first.",409);
@@ -749,6 +757,24 @@ export async function pgPushSyncChanges(input: {
       const entityType = normalized.canonicalType;
       const projectId = normalized.projectId;
       let payload = normalized.payload;
+      const native=nativeSchema(entityType);
+      if(native&&op==="upsert"){
+        for(const parent of native.parents){
+          const id=payload[parent.column];
+          if(id===null||id===undefined||id==="")continue;
+          const kind=parentNativeKind(parent.table);
+          if(!kind)throw new WorkspaceError("VALIDATION","Unsupported native relationship.",400);
+          const found=(await client.query(
+           "SELECT project_id,deleted,COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities WHERE workspace_id=$1 AND entity_type=$2 AND entity_id=$3",
+           [wsId,kind,id])).rows[0];
+          if(!found||found.deleted||markedPrivate(found.payload)||(kind!=="project"&&found.project_id!==projectId))
+            throw new WorkspaceError("VALIDATION","Native parent missing, private or belongs to another project.",409);
+        }
+        if(projectId&&!native.parents.some(p=>p.table==="projects")){
+          const found=(await client.query("SELECT deleted,COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities WHERE workspace_id=$1 AND entity_type='project' AND entity_id=$2",[wsId,projectId])).rows[0];
+          if(!found||found.deleted||markedPrivate(found.payload))throw new WorkspaceError("VALIDATION","Native project parent unavailable.",409);
+        }
+      }
       const contentHash = raw.contentHash || sha256Json(payload);
       const baseVersion =
         typeof raw.baseVersion === "number" && Number.isFinite(raw.baseVersion) ? raw.baseVersion : 0;
@@ -810,7 +836,10 @@ export async function pgPushSyncChanges(input: {
       const existing = existingRes.rows[0];
       if (existing) {
         // Exact same content hash & delete flag -> idempotent no-op
-        if (existing.content_hash === contentHash && existing.deleted === (op === "delete")) {
+        const nativeSame=native&&op==="upsert"&&requestDigest(projectNative(entityType,existing.payload))===requestDigest(payload);
+        if(native&&(native.immutable||existing.payload.locked_by_owner===1)&&!nativeSame&&!(op==="delete"&&existing.deleted))
+          throw new WorkspaceError("FORBIDDEN","Immutable or owner-locked native record cannot be overwritten.",403);
+        if (((native&&op==="upsert")?nativeSame:existing.content_hash === contentHash) && existing.deleted === (op === "delete")) {
           skippedDuplicate += 1;remember(existing.version);receipt("duplicate",existing.version);
           continue;
         }
@@ -856,7 +885,7 @@ export async function pgPushSyncChanges(input: {
         throw new WorkspaceError("CONFLICT","An active task lease must be updated through the task API.",409);
       }
       if (entityType === "rule" && input.principal && existing?.payload.precedence === "strict" && existing.payload.verification !== "unverified") assertScope(input.principal,"rules:activate_hard");
-      if (existing && op !== "delete") {
+      if (existing && op !== "delete" && !native) {
         // Existing fields not represented by the native desktop projection (requirements,
         // associations, evidence, document revisions, etc.) must survive a desktop edit.
         const combined = {...existing.payload, ...rawPayload};
@@ -949,6 +978,7 @@ export async function pgPullSyncChanges(input: {
   workspaceId?: string;
   sinceSeq: number;
   projectId?: string;
+  allowedNativeKinds?: string[];
   limit?: number;
   headOnly?: boolean;
   maxBytes?: number;
@@ -997,9 +1027,10 @@ export async function pgPullSyncChanges(input: {
         `SELECT seq, entity_type, entity_id, project_id, op, version, device_id, COALESCE(payload_exact,payload::json) AS payload, created_at
          FROM sync_changes
          WHERE workspace_id = $1 AND project_id = $2 AND seq > $3 AND seq <= $5
+           AND NOT(entity_type=ANY($6::text[]))
          ORDER BY seq ASC
          LIMIT $4`,
-        [wsId, input.projectId, since, limit, currentSeq],
+        [wsId, input.projectId, since, limit, currentSeq, input.allowedNativeKinds ? NATIVE_KINDS.filter(k=>!input.allowedNativeKinds!.includes(k)):[]],
       )
     : pgQuery<{
         seq: string;

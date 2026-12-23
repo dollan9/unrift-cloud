@@ -10,6 +10,7 @@ import {pgCommitEntityTx} from "@/lib/storage/pg-sync-repo";
 import {encryptTokenCookie} from "@/lib/hidrive/token-store";
 import {HIDRIVE_TOKEN_COOKIE} from "@/lib/hidrive/config";
 import {archiveStatus} from "@/lib/knowledge-archive/engine";
+import {GET as coverage} from "@/app/api/hidrive/knowledge-archive/coverage/route";
 import {POST as owner,GET} from "@/app/api/hidrive/knowledge-archive/route";
 import {POST as tick} from "@/app/api/internal/knowledge-archive/route";
 import {POST as disconnect} from "@/app/api/hidrive/disconnect/route";
@@ -176,10 +177,46 @@ suite("private, first-party HiDrive archive HTTP flow (isolated PG + synthetic p
    expect(spawnSync(process.execPath,stagingArgs,{env,timeout:20000}).status).not.toBe(0);
    await writeFile(join(tmp,"segment-000000000001.json"),"{}");expect(spawnSync(process.execPath,[...args.slice(0,2),join(tmp,"bad.json"),...args.slice(3)]).status).not.toBe(0);
   }finally{await rm(tmp,{recursive:true,force:true});}
+  // Existing owners retain the old narrow grant until an authenticated, same-origin upgrade.
+  await put("artifact","art-extra","za-shared",{name:"Safe manifest",location:"local",pathOrUrl:"/home/example/DO_NOT_EXPORT",checksum:"abc"});
+  await put("document","orphan-doc","missing-real-parent",{content:"ORPHAN_DO_NOT_EXPORT"});
+  await put("database","db-extra","za-shared",{name:"Extra database",properties:[{id:"p",name:"Name",type:"text"}],records:[{id:"r",values:{p:"kept cell"}}]});
+  expect((await tick(signed())).status).toBe(200);
+  expect([...remote.values()].join("")).not.toMatch(/Safe manifest|kept cell|ORPHAN_DO_NOT_EXPORT/);
+  const oldObjects=new Map(remote);
+  ctx.owner=false;expect((await owner(req("enable_recovery"))).status).toBe(401);expect((await coverage()).status).toBe(401);ctx.owner=true;
+  expect((await owner(req("enable_recovery","https://other.invalid"))).status).toBe(403);
+  expect((await archiveStatus()).recoveryVersion).toBe(1);
+  const upgrade=await owner(req("enable_recovery"));expect(upgrade.status).toBe(200);expect((await upgrade.json()).caughtUp).toBe(false);
+  for(let i=0;i<30&&!(await archiveStatus()).caughtUp;i++)expect((await tick(signed())).status).toBe(200);
+  const v2=await archiveStatus();expect(v2).toMatchObject({caughtUp:true,recoveryVersion:2,recoveryBackfillVerified:true});
+  for(const [path,body] of oldObjects)expect(remote.get(path)).toBe(body);
+  const report=await (await coverage()).json();expect(report.byKind).toEqual(expect.arrayContaining([
+    expect.objectContaining({kind:"document",status:"missing_project",records:1}),
+    expect.objectContaining({kind:"artifact",status:"verified_v2",records:1}),
+    expect.objectContaining({kind:"database",status:"verified_v2",records:1})]));
+  expect(JSON.stringify(report)).not.toMatch(/orphan-doc|ORPHAN_DO_NOT_EXPORT|za-shared|private-child/);
+  const chain=[...remote.values()].join("");expect(chain).toContain("Safe manifest");expect(chain).toContain("kept cell");
+  expect(chain).not.toMatch(/DO_NOT_EXPORT|SENTINEL|uc_abcdefgh/);expect(chain).toContain('"generationComplete":2');
+  const v2dir=await mkdtemp(join(tmpdir(),"unrift-hidrive-recovery-"));
+  try{
+    for(const [file,body] of remote)await writeFile(join(v2dir,basename(file)),body);
+    const out=join(v2dir,"recovered.json"),proc=spawnSync(process.execPath,["scripts/restore-knowledge-archive.mjs",v2dir,out,String(v2.verified),String(v2.verifiedHash)],{encoding:"utf8"});
+    expect(proc.status,proc.stderr).toBe(0);
+    const current=JSON.parse(await readFile(out,"utf8"));
+    expect(current.records.every((r:{projectionVersion:number})=>r.projectionVersion===2)).toBe(true);
+    expect(current.records.filter((r:{kind:string})=>r.kind==="graph_edge").length).toBeGreaterThan(693);
+    expect(current.records.find((r:{id:string})=>r.id==="za-doc").data.content).toBe(revision);
+    expect(current.records.find((r:{id:string})=>r.id==="db-extra").data.records[0].values.p).toBe("kept cell");
+  }finally{await rm(v2dir,{recursive:true,force:true});}
+  // Only an actual arriving shared project can release the orphan, never a placeholder.
+  await put("project","missing-real-parent","missing-real-parent",{name:"Real eligible parent"});
+  for(let i=0;i<8;i++){expect((await tick(signed())).status).toBe(200);if((await archiveStatus()).caughtUp)break;}
+  expect((await (await coverage()).json()).byKind).not.toContainEqual(expect.objectContaining({status:"missing_project"}));
   const disable=await owner(req("disable"));expect(disable.status).toBe(200);expect((await pgQuery("SELECT encrypted_grant FROM knowledge_archive_state")).rows[0].encrypted_grant).toBeNull();
   const calls=seen.length;expect((await tick(signed())).status).toBe(200);expect(seen.length).toBe(calls);
   homeid="foreign-home";alias="foreign";expect((await owner(req("enable"))).status).toBe(409);homeid="fixture-home-id";alias=grant.alias;
-  expect((await owner(req("enable"))).status).toBe(200);
+  expect((await owner(req("enable"))).status).toBe(409);expect((await owner(req("enable_recovery"))).status).toBe(200);
   expect((await disconnect(req("disconnect"))).status).toBe(200);expect((await archiveStatus()).enabled).toBe(false);expect(remote.size).toBeGreaterThan(4);
- },60000);
+ },120000);
 });

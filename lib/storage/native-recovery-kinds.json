@@ -1,0 +1,1962 @@
+{
+  "native_knowledge_item": {
+    "kind": "native_knowledge_item",
+    "table": "knowledge_items",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "project_id",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "content",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "tags_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_type",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_ref",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "provenance_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "verification_tier",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "confidence",
+        "type": "REAL",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "metadata_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "deleted_at",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "deleted_by",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "current_version",
+        "type": "INTEGER",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "projects",
+        "column": "project_id",
+        "key": "id"
+      }
+    ],
+    "immutable": false
+  },
+  "native_knowledge_version": {
+    "kind": "native_knowledge_version",
+    "table": "knowledge_versions",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "knowledge_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "content",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "tags_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_type",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_ref",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "provenance_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "verification_tier",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "confidence",
+        "type": "REAL",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "metadata_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "content_hash",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "change_reason",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "knowledge_items",
+        "column": "knowledge_id",
+        "key": "id"
+      }
+    ],
+    "immutable": true
+  },
+  "native_blueprint": {
+    "kind": "native_blueprint",
+    "table": "blueprints",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "slug",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "description",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "purpose",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "domain",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "category",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "subcategory",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "task_types_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "activation_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "inputs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "outputs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "planning_depth",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "planning_requirements_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "stages_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "module_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "knowledge_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "rule_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "skill_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "required_tools_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "required_resources_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "parameters_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "quality_criteria_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "validation_procedures_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "completion_requirements_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "failure_handling_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "recovery_behavior_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "handoff_requirements_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "experience_capture_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "behavior_protocol_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "authority_tier",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_origin",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "enabled",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "archived",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "current_version",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "deleted_at",
+        "type": "TEXT",
+        "nullable": true
+      }
+    ],
+    "parents": [],
+    "immutable": false
+  },
+  "native_blueprint_version": {
+    "kind": "native_blueprint_version",
+    "table": "blueprint_versions",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "blueprint_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "snapshot_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "change_summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "blueprints",
+        "column": "blueprint_id",
+        "key": "id"
+      }
+    ],
+    "immutable": true
+  },
+  "native_work_profile": {
+    "kind": "native_work_profile",
+    "table": "work_profiles",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "slug",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "description",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "purpose",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "target_audience",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "style_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "communication_prefs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "production_prefs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "quality_expectations_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "approved_resources_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "approved_parameters_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "rejected_characteristics_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "proven_methods_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "available_tools_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "blueprint_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "platform_profile_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "rule_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "knowledge_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "format_requirements_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "delivery_prefs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "outcomes_summary_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "authority_tier",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "enabled",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "archived",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "current_version",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "deleted_at",
+        "type": "TEXT",
+        "nullable": true
+      }
+    ],
+    "parents": [],
+    "immutable": false
+  },
+  "native_work_profile_version": {
+    "kind": "native_work_profile_version",
+    "table": "work_profile_versions",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "work_profile_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "snapshot_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "change_summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "work_profiles",
+        "column": "work_profile_id",
+        "key": "id"
+      }
+    ],
+    "immutable": true
+  },
+  "native_platform_profile": {
+    "kind": "native_platform_profile",
+    "table": "platform_profiles",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "slug",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "profile_kind",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "description",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "purpose",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "technical_specs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "output_requirements_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "constraints_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "compatibility_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "content_requirements_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "principles_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "quality_standards_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "delivery_requirements_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "validation_methods_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "limitations_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "classification_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "reviewed_at",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "current_version",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "enabled",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "archived",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "deleted_at",
+        "type": "TEXT",
+        "nullable": true
+      }
+    ],
+    "parents": [],
+    "immutable": false
+  },
+  "native_platform_profile_version": {
+    "kind": "native_platform_profile_version",
+    "table": "platform_profile_versions",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "platform_profile_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "snapshot_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "change_summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "platform_profiles",
+        "column": "platform_profile_id",
+        "key": "id"
+      }
+    ],
+    "immutable": true
+  },
+  "native_project_profile": {
+    "kind": "native_project_profile",
+    "table": "project_profiles",
+    "key": "project_id",
+    "columns": [
+      {
+        "name": "project_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "work_profile_id",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "platform_profile_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "blueprint_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "overrides_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "projects",
+        "column": "project_id",
+        "key": "id"
+      }
+    ],
+    "immutable": false
+  },
+  "native_project_intelligence": {
+    "kind": "native_project_intelligence",
+    "table": "project_intelligence",
+    "key": "project_id",
+    "columns": [
+      {
+        "name": "project_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "project_kind",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "vision_summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "vision_document_ref",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "architecture_summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "design_rules_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "roadmap_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "dependencies_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "current_version",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "metadata_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "projects",
+        "column": "project_id",
+        "key": "id"
+      }
+    ],
+    "immutable": false
+  },
+  "native_project_item": {
+    "kind": "native_project_item",
+    "table": "project_items",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "project_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "item_kind",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "key_code",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "description",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "priority",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "owner_agent",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "version",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_ref",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "metadata_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "origin_kind",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_intent_id",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "original_intent",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "verification_status",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "projects",
+        "column": "project_id",
+        "key": "id"
+      }
+    ],
+    "immutable": false
+  },
+  "native_project_intake": {
+    "kind": "native_project_intake",
+    "table": "project_intakes",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "item_name",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "category",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_url",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "decision_rationale",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "compatibility_report_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [],
+    "immutable": false
+  },
+  "native_project_repo": {
+    "kind": "native_project_repo",
+    "table": "project_repos",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "project_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "repo_name",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "remote_url",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "default_branch",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "last_commit_sha",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "last_commit_message",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "build_command",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "test_command",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "workflow_notes",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "is_primary",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "last_synced_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "projects",
+        "column": "project_id",
+        "key": "id"
+      }
+    ],
+    "immutable": false
+  },
+  "native_plan": {
+    "kind": "native_plan",
+    "table": "plans",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "project_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "goal",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "selected_tool_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "estimated_cost_usd",
+        "type": "REAL",
+        "nullable": false
+      },
+      {
+        "name": "acceptance_criteria_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "metadata_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "origin_kind",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_intent_id",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "original_intent",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "verification_status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "planning_depth",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "blueprint_execution_id",
+        "type": "TEXT",
+        "nullable": true
+      }
+    ],
+    "parents": [
+      {
+        "table": "projects",
+        "column": "project_id",
+        "key": "id"
+      }
+    ],
+    "immutable": false
+  },
+  "native_plan_step": {
+    "kind": "native_plan_step",
+    "table": "plan_steps",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "plan_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "project_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "step_order",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "description",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "assigned_tool_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "acceptance_criteria",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "verification_notes",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "estimated_cost_usd",
+        "type": "REAL",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "depends_on_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "deviation_reason",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "projects",
+        "column": "project_id",
+        "key": "id"
+      },
+      {
+        "table": "plans",
+        "column": "plan_id",
+        "key": "id"
+      }
+    ],
+    "immutable": false
+  },
+  "native_core_system": {
+    "kind": "native_core_system",
+    "table": "drack_core_systems",
+    "key": "system_id",
+    "columns": [
+      {
+        "name": "system_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "layer",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "parent_system_id",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "purpose",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "why_exists",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "architecture_ref",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "crate_names_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "implementation_locations_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "public_interfaces_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "internal_interfaces_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "data_reads_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "data_writes_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "data_ownership_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "invariants_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "known_limitations_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "change_impact_notes",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "test_suites_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "test_coverage_summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "freshness_status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "verified_revision",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "last_verified_at",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "last_modified_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "related_decisions_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "related_issues_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "related_tasks_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_refs_json",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "drack_core_systems",
+        "column": "parent_system_id",
+        "key": "system_id"
+      }
+    ],
+    "immutable": false
+  },
+  "native_core_knowledge": {
+    "kind": "native_core_knowledge",
+    "table": "drack_core_knowledge",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "slug",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "area",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "system_id",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "body_md",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "structured_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "origin_kind",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "locked_by_owner",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "freshness_status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_files_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "verified_revision",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "content_hash",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "last_verified_at",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "updated_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "drack_core_systems",
+        "column": "system_id",
+        "key": "system_id"
+      }
+    ],
+    "immutable": false
+  },
+  "native_core_knowledge_version": {
+    "kind": "native_core_knowledge_version",
+    "table": "drack_core_knowledge_versions",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "knowledge_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "summary",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "body_md",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "structured_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "origin_kind",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "freshness_status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "source_files_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "verified_revision",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "content_hash",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "change_reason",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "recorded_by",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "recorded_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "drack_core_knowledge",
+        "column": "knowledge_id",
+        "key": "id"
+      }
+    ],
+    "immutable": true
+  },
+  "native_core_handoff": {
+    "kind": "native_core_handoff",
+    "table": "drack_core_handoffs",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "agent_id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "client_name",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "task_title",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "task_objective",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "completed_work_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "changed_systems_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "changed_files_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "decisions_made_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "tests_run_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "working_items_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "broken_or_incomplete_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "identified_issues_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "next_steps_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "git_branch",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "git_revision",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [],
+    "immutable": false
+  },
+  "native_scheduled_automation": {
+    "kind": "native_scheduled_automation",
+    "table": "scheduled_automations",
+    "key": "id",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "project_id",
+        "type": "TEXT",
+        "nullable": true
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "trigger_spec",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "action_type",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "action_config_json",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "enabled",
+        "type": "INTEGER",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "nullable": false
+      }
+    ],
+    "parents": [
+      {
+        "table": "projects",
+        "column": "project_id",
+        "key": "id"
+      }
+    ],
+    "immutable": false
+  }
+}

@@ -1,3 +1,6 @@
+import * as legacy from "./legacy-projection";
+import {NATIVE_SCHEMA,nativeSchema} from "@/lib/storage/native-recovery";
+import {affectedNativeChildren,nativeAncestorsEligible} from "./native-ancestors";
 import type {PoolClient} from "pg";
 import {HiDriveApiError} from "@/lib/hidrive/errors";
 import {randomUUID} from "node:crypto";
@@ -7,13 +10,19 @@ import {archiveClient,hiDriveTarget,lockGrant,unlockGrant,locate,type WriteTarge
 import type {StoredHiDriveTokens} from "@/lib/hidrive/token-store";
 const WS="ws_default";
 export async function archiveStatus(){
-  const q=await pgQuery("SELECT (SELECT sync_seq FROM workspaces WHERE id=$1) AS cloud_head,EXISTS(SELECT 1 FROM knowledge_archive_rescan WHERE workspace_id=$1) AS rescan,enabled,baseline_queued,baseline_index,verified_records,cursor_seq::text,queued_index::text,verified_index::text,verified_hash,verified_at,last_error,withheld_count::text,remote_dir FROM knowledge_archive_state WHERE workspace_id=$1",[WS]);
-  const s=q.rows[0];return s?{scope:"Shared canonical knowledge only",cloudHead:Number(s.cloud_head),caughtUp:!s.rescan&&s.baseline_index!==null&&Number(s.queued_index)===Number(s.verified_index)&&Number(s.cursor_seq)>=Number(s.cloud_head),enabled:s.enabled,baselineVerified:s.baseline_index!==null&&Number(s.verified_index)>=Number(s.baseline_index),verifiedRecords:Number(s.verified_records),baselineQueued:s.baseline_queued,cursor:Number(s.cursor_seq),queued:Number(s.queued_index),verified:Number(s.verified_index),verifiedHash:s.verified_hash,verifiedAt:s.verified_at,withheld:Number(s.withheld_count),lastError:s.last_error,folder:s.remote_dir}:{enabled:false,verified:0,queued:0};
+  const q=await pgQuery("SELECT (SELECT sync_seq FROM workspaces WHERE id=$1) AS cloud_head,EXISTS(SELECT 1 FROM knowledge_archive_rescan WHERE workspace_id=$1) AS rescan,EXISTS(SELECT 1 FROM knowledge_archive_parent_queue WHERE workspace_id=$1) AS parents_pending,recovery_optin,recovery_seal,enabled,baseline_queued,baseline_index,verified_records,cursor_seq::text,queued_index::text,verified_index::text,verified_hash,verified_at,last_error,withheld_count::text,remote_dir FROM knowledge_archive_state WHERE workspace_id=$1",[WS]);
+  const s=q.rows[0];return s?{scope:s.recovery_optin?"Eligible canonical workspace recovery":"Shared canonical knowledge only",recoveryVersion:s.recovery_optin?2:1,recoveryBackfillVerified:s.recovery_seal!=null&&Number(s.verified_index)>=Number(s.recovery_seal),cloudHead:Number(s.cloud_head),caughtUp:(!s.recovery_optin||s.recovery_seal!=null&&!s.parents_pending)&&!s.rescan&&s.baseline_index!==null&&Number(s.queued_index)===Number(s.verified_index)&&Number(s.cursor_seq)>=Number(s.cloud_head),enabled:s.enabled,baselineVerified:s.baseline_index!==null&&Number(s.verified_index)>=Number(s.baseline_index),verifiedRecords:Number(s.verified_records),baselineQueued:s.baseline_queued,cursor:Number(s.cursor_seq),queued:Number(s.queued_index),verified:Number(s.verified_index),verifiedHash:s.verified_hash,verifiedAt:s.verified_at,withheld:Number(s.withheld_count),lastError:s.last_error,folder:s.remote_dir}:{enabled:false,verified:0,queued:0};
+}
+// Owner-only route calls this after its same-origin/owner-session checks. An upgrade
+// never creates a grant or changes its verified account/dedicated provider destination.
+export async function approveWorkspaceRecovery(){
+  const q=await pgQuery("UPDATE knowledge_archive_state SET recovery_optin=true WHERE workspace_id=$1 AND enabled AND encrypted_grant IS NOT NULL",[WS]);
+  if(!q.rowCount)throw Error("Enable the account-bound HiDrive archive first.");
 }
 export async function disableArchive(){
   await pgQuery("UPDATE knowledge_archive_state SET grant_epoch=grant_epoch+1,enabled=false, encrypted_grant=NULL, lease_id=NULL, lease_until=NULL WHERE workspace_id=$1",[WS]);
 }
-export async function enableArchive(grant:StoredHiDriveTokens,opts:{fetchImpl?:typeof fetch;baseUrl?:string}={}){
+export async function enableArchive(grant:StoredHiDriveTokens,opts:{fetchImpl?:typeof fetch;baseUrl?:string;fullRecovery?:boolean}={}){
   if(!grant.refreshToken)throw Error("Reconnect HiDrive with a background-capable grant.");
   let current=grant;
   const client=archiveClient(grant,async t=>{current=t;},opts);
@@ -22,7 +31,8 @@ export async function enableArchive(grant:StoredHiDriveTokens,opts:{fetchImpl?:t
   // namespace must fail closed instead of being adopted or overwritten.
   const reservation=await pgTransaction(async tx=>{
     await tx.query("SELECT pg_advisory_xact_lock(88219501)");
-    const prev=(await tx.query("SELECT archive_id,account_ref,remote_dir FROM knowledge_archive_state WHERE workspace_id=$1 FOR UPDATE",[WS])).rows[0];
+    const prev=(await tx.query("SELECT archive_id,account_ref,remote_dir,recovery_optin FROM knowledge_archive_state WHERE workspace_id=$1 FOR UPDATE",[WS])).rows[0];
+    if(prev?.recovery_optin&&!opts.fullRecovery)throw Error("Reconnect using the workspace recovery option.");
     if(prev&&(prev.account_ref!==target.account||prev.remote_dir!==target.dir))throw Error("Archive is already bound to another HiDrive destination.");
     return (await tx.query("INSERT INTO knowledge_archive_state(workspace_id,archive_id,account_ref,remote_dir) VALUES($1,$2,$3,$4) ON CONFLICT(workspace_id) DO UPDATE SET grant_epoch=knowledge_archive_state.grant_epoch+1 RETURNING archive_id,grant_epoch",[WS,prev?.archive_id??randomUUID(),target.account,target.dir])).rows[0];
   });
@@ -58,11 +68,17 @@ async function plan(lease:string){
     const s=(await tx.query("SELECT * FROM knowledge_archive_state WHERE workspace_id=$1 AND enabled AND lease_id=$2 FOR UPDATE",[WS,lease])).rows[0];
     if(!s || Number(s.queued_index)!==Number(s.verified_index))return;
     let index=Number(s.queued_index), prev=s.queued_hash as string|null,seq=Number(s.cursor_seq),held=0;
-    const baseline=!s.baseline_queued;
+    const baseline=!s.baseline_queued, full=Boolean(s.recovery_optin&&!baseline),kinds=full?KINDS:legacy.KINDS;
+    const projectRow=(r:Source)=>full?share(r):{...legacy.share(r),reason:"legacy"};
+    let scanKind=Number(s.recovery_scan_kind),scanAfter=String(s.recovery_scan_after),seal=s.recovery_seal as number|null;
+    const review=new Map<string,{kind:string;id:string;version:number;reason:string|null}>();
+    const nativeChanges=new Map<string,{kind:string;id:string}>();
+    const canParent=(kind:string)=>{const src=nativeSchema(kind);return src&&Object.values(NATIVE_SCHEMA).some(x=>x.parents.some(p=>p.table===src.table));};
+    const track=(r:Source,reason:string|null)=>{if(full)review.set(keyOf(r),{kind:r.kind,id:r.id,version:r.version,reason});};
     let records:Entry[]=[],bytes=0;
-    async function flush(kind:Segment["kind"]){
-      if(!records.length && kind!=="seal")return;
-      const body=stable({format:FORMAT,workspace:WS,archiveId:s.archive_id,index:++index,previous:prev,kind,seq,records});
+    async function flush(kind:Segment["kind"],complete=false){
+      if(!records.length && kind!=="seal" && !complete)return;
+      const body=stable({format:FORMAT,workspace:WS,archiveId:s.archive_id,index:++index,previous:prev,kind,seq,records,...(complete?{generationComplete:2}:{})});
       if(Buffer.byteLength(body)>MAX_BYTES)throw Error("A shared record exceeds the archive transport limit; no records acknowledged.");
       prev=sha(body);await tx.query("INSERT INTO knowledge_archive_outbox(workspace_id,idx,digest,body,record_count) VALUES($1,$2,$3,$4,$5)",[WS,index,prev,body,records.length]);records=[];bytes=0;
     }
@@ -72,18 +88,24 @@ async function plan(lease:string){
       records.push(record);bytes+=size;
     }
     async function apply(r:Source,group?:{members:Map<string,Member>;parents:Map<string,boolean>;puts:Change[];removes:{kind:string;id:string}[]}){
-      if(!KINDS.includes(r.kind))return;
+      if(!kinds.includes(r.kind))return;
       const old=group?group.members.get(keyOf(r)):(await tx.query("SELECT version,digest FROM knowledge_archive_members WHERE workspace_id=$1 AND kind=$2 AND entity_id=$3",[WS,r.kind,r.id])).rows[0];
       if(old && r.version<old.version)return;
-      const projected=share(r);
+      let projected=projectRow(r);
+      let reason:string=projected.reason;
       if(r.kind!=="project" && r.project){
         let visible=group?.parents.get(r.project);
         if(!group){
           const parent=(await tx.query("SELECT entity_type AS kind,entity_id AS id,project_id AS project,version,deleted,COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities WHERE workspace_id=$1 AND entity_type='project' AND entity_id=$2",[WS,r.project])).rows[0];
-          visible=!!parent&&!!share(parent as Source).record;
+          visible=!!parent&&!!projectRow(parent as Source).record;
         }
-        if(!visible){projected.record=undefined;projected.withheld=true;}
+        if(!visible){projected.record=undefined;projected.withheld=true;reason="project_unavailable";}
       }
+      if(full&&projected.record&&nativeSchema(r.kind)&&!await nativeAncestorsEligible(tx,r)){
+        projected={record:undefined,withheld:true,reason:"private"};reason="native_ancestor_unavailable";
+      }
+      track(r,projected.withheld&&!r.deleted?reason:null);
+      if(full&&canParent(r.kind)&&Boolean(old)!==Boolean(projected.record))nativeChanges.set(keyOf(r),{kind:r.kind,id:r.id});
       if(projected.withheld)held++;
       if(!projected.record){
         if(!old)return;
@@ -101,9 +123,10 @@ async function plan(lease:string){
       await add(projected.record);
       if(!baseline && r.kind==="project"&&!old)await tx.query("INSERT INTO knowledge_archive_rescan(workspace_id,project_id) VALUES($1,$2) ON CONFLICT DO NOTHING",[WS,r.id]);
       if(group){group.puts.push({kind:r.kind,id:r.id,project:r.project,version:r.version,digest});return;}
-      await tx.query("INSERT INTO knowledge_archive_members(workspace_id,kind,entity_id,project_id,version,digest) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(workspace_id,kind,entity_id) DO UPDATE SET project_id=excluded.project_id,version=excluded.version,digest=excluded.digest",[WS,r.kind,r.id,r.project,r.version,digest]);
+      await tx.query("INSERT INTO knowledge_archive_members(workspace_id,kind,entity_id,project_id,version,digest,projection_version) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(workspace_id,kind,entity_id) DO UPDATE SET project_id=excluded.project_id,version=excluded.version,digest=excluded.digest,projection_version=excluded.projection_version",[WS,r.kind,r.id,r.project,r.version,digest,full?2:1]);
     }
-    const order=["project",...KINDS.filter(x=>x!=="project")];
+    const order=["project",...kinds.filter(x=>x!=="project")];
+    const scanOrder=["project",...kinds.filter(x=>x!=="project").sort()];
     let position=s.baseline_kind,after=s.baseline_after as string,done=!baseline;
     const canonical="SELECT entity_type AS kind,entity_id AS id,project_id AS project,version,deleted,COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities";
     // Only batch independent non-project keys. A project visibility change/cascade is a
@@ -124,7 +147,7 @@ async function plan(lease:string){
         for(let i=0;i<projects.length;){
           const rows=(await readPrefix(tx,projects.slice(i,i+PAGE).map(id=>({kind:"project",id})))).rows as Source[];
           if(!rows.length)throw Error("Archive project check made no progress.");
-          for(const row of rows)parents.set(row.id,!!share(row).record);
+          for(const row of rows)parents.set(row.id,!!projectRow(row).record);
           i+=rows.length;
         }
         const group={members:new Map(members.map(r=>[keyOf({kind:r.kind,id:r.id}),{version:r.version,digest:r.digest}])),
@@ -132,9 +155,9 @@ async function plan(lease:string){
         for(const row of items)await apply(row,group);
         if(group.removes.length)await tx.query(`DELETE FROM knowledge_archive_members m USING jsonb_to_recordset($2::jsonb) k(kind text,id text)
           WHERE m.workspace_id=$1 AND m.kind=k.kind AND m.entity_id=k.id`,[WS,JSON.stringify(group.removes)]);
-        if(group.puts.length)await tx.query(`INSERT INTO knowledge_archive_members(workspace_id,kind,entity_id,project_id,version,digest)
-          SELECT $1,kind,id,project,version,digest FROM jsonb_to_recordset($2::jsonb) k(kind text,id text,project text,version integer,digest text)
-          ON CONFLICT(workspace_id,kind,entity_id) DO UPDATE SET project_id=excluded.project_id,version=excluded.version,digest=excluded.digest`,[WS,JSON.stringify(group.puts)]);
+        if(group.puts.length)await tx.query(`INSERT INTO knowledge_archive_members(workspace_id,kind,entity_id,project_id,version,digest,projection_version)
+          SELECT $1,kind,id,project,version,digest,$3 FROM jsonb_to_recordset($2::jsonb) k(kind text,id text,project text,version integer,digest text)
+          ON CONFLICT(workspace_id,kind,entity_id) DO UPDATE SET project_id=excluded.project_id,version=excluded.version,digest=excluded.digest,projection_version=excluded.projection_version`,[WS,JSON.stringify(group.puts),full?2:1]);
       }
     }
     if(baseline){
@@ -167,7 +190,7 @@ async function plan(lease:string){
         LEFT JOIN knowledge_archive_members m ON m.workspace_id=$1 AND m.kind=f.entity_type AND m.entity_id=f.entity_id
         WHERE e.deleted=FALSE OR m.entity_id IS NOT NULL ORDER BY f.seq LIMIT $5
       ) SELECT h.hi,c.* FROM (SELECT max(seq) AS hi FROM feed) h LEFT JOIN candidates c ON TRUE ORDER BY c.seq`,
-        [WS,seq,WINDOW,KINDS,REAL_LIMIT+1]);
+        [WS,seq,WINDOW,kinds,REAL_LIMIT+1]);
       const positions=window.rows.filter(r=>r.seq!=null);
       const hi=Number(window.rows[0]?.hi??seq);
       let consumed=0;
@@ -193,14 +216,59 @@ async function plan(lease:string){
           AND NOT e.deleted AND (e.entity_type,e.entity_id)>($4,$5) AND NOT EXISTS(
             SELECT 1 FROM knowledge_archive_members m WHERE m.workspace_id=e.workspace_id AND m.kind=e.entity_type
               AND m.entity_id=e.entity_id AND m.project_id=e.project_id AND m.version=e.version)
-          ORDER BY e.entity_type,e.entity_id LIMIT $6`,[WS,rescan.project_id,KINDS.filter(k=>k!=="project"),rescan.after_kind,rescan.after_id,PAGE+1]);
+          ORDER BY e.entity_type,e.entity_id LIMIT $6`,[WS,rescan.project_id,kinds.filter(k=>k!=="project"),rescan.after_kind,rescan.after_id,PAGE+1]);
         const children=await readPrefix(tx,ids.rows.slice(0,PAGE));
         await applyRows(children.rows as Source[]);
         if(ids.rows.length===children.rows.length)await tx.query("DELETE FROM knowledge_archive_rescan WHERE workspace_id=$1 AND project_id=$2",[WS,rescan.project_id]);
         else{const last=children.rows.at(-1)!;await tx.query("UPDATE knowledge_archive_rescan SET after_kind=$3,after_id=$4 WHERE workspace_id=$1 AND project_id=$2",[WS,rescan.project_id,last.kind,last.id]);}
       }
+      if(full&&Date.now()-started<12000){
+        const q=(await tx.query("SELECT parent_kind,parent_id,after_kind,after_id FROM knowledge_archive_parent_queue WHERE workspace_id=$1 ORDER BY parent_kind,parent_id LIMIT 1",[WS])).rows[0];
+        if(q){
+          const key={kind:q.parent_kind,id:q.parent_id},page=await affectedNativeChildren(tx,key,{kind:q.after_kind,id:q.after_id});
+          const portion=page.rows.slice(0,PAGE),children=(await readPrefix(tx,portion.map(r=>({...r})))).rows;
+          await applyRows(children as Source[]);
+          if(children.length===page.rows.length&&!page.next)await tx.query("DELETE FROM knowledge_archive_parent_queue WHERE workspace_id=$1 AND parent_kind=$2 AND parent_id=$3",[WS,key.kind,key.id]);
+          else{const last=children.at(-1)!;await tx.query("UPDATE knowledge_archive_parent_queue SET after_kind=$4,after_id=$5 WHERE workspace_id=$1 AND parent_kind=$2 AND parent_id=$3",[WS,key.kind,key.id,last.kind,last.id]);}
+        }
+      }
+      if(full&&seal===null&&Date.now()-started<12000){
+        // Keyset sweep of the current data, not a replay of private historical payloads.
+        // Old trusted heads stay readable; the new trusted marker closes the v2 projection.
+        let budget=REAL_LIMIT;
+        while(scanKind<scanOrder.length&&budget>0&&Date.now()-started<12000){
+          const k=scanOrder[scanKind]!,n=Math.min(budget,PAGE);
+          const ids=(await tx.query(`SELECT e.entity_type AS kind,e.entity_id AS id,e.project_id AS project,e.version
+            FROM workspace_entities e WHERE e.workspace_id=$1 AND e.entity_type=$2 AND e.entity_id>$3 AND NOT e.deleted
+            AND NOT EXISTS(SELECT 1 FROM knowledge_archive_members m WHERE m.workspace_id=e.workspace_id AND m.kind=e.entity_type
+              AND m.entity_id=e.entity_id AND m.version=e.version AND m.projection_version=2)
+            ORDER BY e.entity_id LIMIT $4`,[WS,k,scanAfter,n])).rows;
+          if(!ids.length){scanKind++;scanAfter="";continue;}
+          const rows=(await readPrefix(tx,ids)).rows;
+          await applyRows(rows as Source[]);scanAfter=rows.at(-1)!.id;budget-=rows.length;
+          if(rows.length===ids.length&&rows.length<n){scanKind++;scanAfter="";}
+          if(rows.some(r=>Number(r.bytes)>READ_BYTES))break;
+        }
+      }
       await flush("delta");
+      if(full&&seal===null&&scanKind>=scanOrder.length&&nativeChanges.size===0){
+        const caught=(await tx.query(`SELECT sync_seq<=$2 AND NOT EXISTS(SELECT 1 FROM knowledge_archive_rescan WHERE workspace_id=$1)
+          AND NOT EXISTS(SELECT 1 FROM knowledge_archive_parent_queue WHERE workspace_id=$1) AS done FROM workspaces WHERE id=$1`,[WS,seq])).rows[0];
+        if(caught?.done){await flush("delta",true);seal=index;}
+      }
     }
+    if(full&&review.size){
+      const changed=JSON.stringify([...review.values()]);
+      await tx.query(`DELETE FROM knowledge_archive_review r USING jsonb_to_recordset($2::jsonb) i(kind text,id text,reason text) WHERE
+        r.workspace_id=$1 AND r.kind=i.kind AND r.entity_id=i.id AND i.reason IS NULL`,[WS,changed]);
+      await tx.query(`INSERT INTO knowledge_archive_review(workspace_id,kind,entity_id,version,reason)
+        SELECT $1,kind,id,version,reason FROM jsonb_to_recordset($2::jsonb) i(kind text,id text,version int,reason text) WHERE reason IS NOT NULL
+        ON CONFLICT(workspace_id,kind,entity_id) DO UPDATE SET reason=excluded.reason,version=excluded.version`,[WS,changed]);
+    }
+    if(full&&nativeChanges.size)await tx.query(`INSERT INTO knowledge_archive_parent_queue(workspace_id,parent_kind,parent_id)
+      SELECT $1,kind,id FROM jsonb_to_recordset($2::jsonb) i(kind text,id text)
+      ON CONFLICT(workspace_id,parent_kind,parent_id) DO UPDATE SET after_id='',after_kind=''`,[WS,JSON.stringify([...nativeChanges.values()])]);
+    if(full)await tx.query("UPDATE knowledge_archive_state SET recovery_scan_kind=$2,recovery_scan_after=$3,recovery_seal=$4 WHERE workspace_id=$1",[WS,scanKind,scanAfter,seal]);
     await tx.query("UPDATE knowledge_archive_state SET baseline_kind=$6,baseline_after=$7,baseline_start=COALESCE(baseline_start,$4),baseline_index=CASE WHEN $8 THEN COALESCE(baseline_index,$2) ELSE NULL END,baseline_queued=$8,queued_index=$2,queued_hash=$3,cursor_seq=$4,withheld_count=withheld_count+$5 WHERE workspace_id=$1",[WS,index,prev,seq,held,position,after,done]);
   });
 }
@@ -210,6 +278,7 @@ async function unsafeQueued(body:string){
   const entries=(JSON.parse(body) as Segment).records.filter(r=>r.op==="upsert");
   const bad=new Set<string>();
   if(!entries.length)return bad;
+  const projectRow=entries.some(e=>e.projectionVersion===2)?share:legacy.share;
   return pgTransaction(async tx=>{
     await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
     await tx.query("SET LOCAL statement_timeout='10s'");
@@ -225,10 +294,10 @@ async function unsafeQueued(body:string){
       while(i<parents.length){
         const part=(await readPrefix(tx,parents.slice(i,i+PAGE))).rows as Source[];
         if(!part.length)throw Error("Archive parent privacy check made no progress.");
-        for(const parent of part)projects.set(parent.id,!!share(parent).record);
+        for(const parent of part)projects.set(parent.id,!!projectRow(parent).record);
         i+=part.length;
       }
-      for(const row of current)if(!share(row).record||(row.kind!=="project"&&row.project&&!projects.get(row.project)))bad.add(keyOf(row));
+      for(const row of current)if(!projectRow(row).record||(row.kind!=="project"&&row.project&&!projects.get(row.project))||nativeSchema(row.kind)&&!await nativeAncestorsEligible(tx,row))bad.add(keyOf(row));
       pos+=current.length;
     }
     return bad;
@@ -242,7 +311,15 @@ async function rechainWithout(lease:string,index:number,bad:Set<string>){
     const queue=await tx.query("SELECT idx,body FROM knowledge_archive_outbox WHERE workspace_id=$1 AND idx>=$2 ORDER BY idx",[WS,index]);
     for(const obj of queue.rows){
       const segment=JSON.parse(obj.body) as Segment;segment.previous=prev;
-      segment.records=segment.records.filter(r=>r.op==="delete"||!bad.has(JSON.stringify([r.kind,r.id])));
+      const kept:Entry[]=[];
+      for(const r of segment.records){
+        if(r.op==="delete"||!bad.has(keyOf(r))){kept.push(r);continue;}
+        const prior=(await tx.query("SELECT project_id,version FROM knowledge_archive_published WHERE workspace_id=$1 AND kind=$2 AND entity_id=$3",[WS,r.kind,r.id])).rows[0];
+        // Retract an earlier VERIFIED value only. Never publish the identifier of an unverified private record.
+        if(prior)kept.push({kind:r.kind,id:r.id,project:prior.project_id,op:"delete",version:Math.max(r.version,Number(prior.version))});
+        await tx.query("DELETE FROM knowledge_archive_members WHERE workspace_id=$1 AND kind=$2 AND entity_id=$3",[WS,r.kind,r.id]);
+      }
+      segment.records=kept;
       const body=stable(segment);prev=sha(body);
       await tx.query("UPDATE knowledge_archive_outbox SET body=$3,digest=$4,record_count=$5 WHERE workspace_id=$1 AND idx=$2 AND verified_at IS NULL",[WS,obj.idx,body,prev,segment.records.length]);
     }
@@ -267,7 +344,8 @@ export async function runArchive(options:{target?:WriteTarget;maxSegments?:numbe
         const backlog=await pgQuery(`SELECT 1 FROM knowledge_archive_state s JOIN workspaces w ON w.id=s.workspace_id
           WHERE s.workspace_id=$1 AND s.enabled AND s.lease_id=$2 AND s.lease_until>now()
           AND s.verified_index=s.queued_index AND (NOT s.baseline_queued OR w.sync_seq>s.cursor_seq
-            OR EXISTS(SELECT 1 FROM knowledge_archive_rescan r WHERE r.workspace_id=s.workspace_id))`,[WS,lease]);
+            OR EXISTS(SELECT 1 FROM knowledge_archive_rescan r WHERE r.workspace_id=s.workspace_id)
+            OR (s.recovery_optin AND (s.recovery_seal IS NULL OR EXISTS(SELECT 1 FROM knowledge_archive_parent_queue p WHERE p.workspace_id=s.workspace_id))))`,[WS,lease]);
         if(!backlog.rowCount)break;
         passes++;await plan(lease);continue;
       }
@@ -286,6 +364,15 @@ export async function runArchive(options:{target?:WriteTarget;maxSegments?:numbe
       if(await target.putVerified(name(Number(task.idx)).replace("segment-","receipt-"),receipt)!==sha(receipt))throw Error("Archive receipt readback mismatch.");
       await pgTransaction(async tx=>{
         const q=await tx.query("UPDATE knowledge_archive_state SET verified_records=verified_records+$5,verified_index=$3,verified_hash=$4,verified_at=now(),last_error=NULL,lease_until=now()+interval '90 seconds' WHERE workspace_id=$1 AND lease_id=$2 AND enabled AND verified_index=$3::bigint-1",[WS,lease,task.idx,task.digest,task.record_count]);if(!q.rowCount)throw Error("Archive receipt lost lease.");
+        const rows=[...new Map((JSON.parse(task.body) as Segment).records.map(r=>[keyOf(r),{kind:r.kind,id:r.id,project:r.project,version:r.version,pv:r.projectionVersion??1,op:r.op}])).values()];
+        if(rows.length){
+          const refs=JSON.stringify(rows);
+          await tx.query(`DELETE FROM knowledge_archive_published p USING jsonb_to_recordset($2::jsonb) i(kind text,id text,op text) WHERE
+            p.workspace_id=$1 AND p.kind=i.kind AND p.entity_id=i.id AND i.op='delete'`,[WS,refs]);
+          await tx.query(`INSERT INTO knowledge_archive_published(workspace_id,kind,entity_id,project_id,version,projection_version)
+            SELECT $1,kind,id,project,version,pv FROM jsonb_to_recordset($2::jsonb) i(kind text,id text,project text,version int,pv int,op text)
+            WHERE op='upsert' ON CONFLICT(workspace_id,kind,entity_id) DO UPDATE SET project_id=excluded.project_id,version=excluded.version,projection_version=excluded.projection_version`,[WS,refs]);
+        }
         await tx.query("UPDATE knowledge_archive_outbox SET verified_at=now(),body='' WHERE workspace_id=$1 AND idx=$2",[WS,task.idx]);
       });
     }

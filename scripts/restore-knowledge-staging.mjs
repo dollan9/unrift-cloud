@@ -12,5 +12,5 @@ try {
  vite=await createServer({root,configFile:false,resolve:{alias:{"@":root}},server:{middlewareMode:true,hmr:false,watch:null},appType:"custom",logLevel:"silent"});
  const {restoreIntoEmptyStaging}=await vite.ssrLoadModule("/lib/knowledge-archive/restore.ts");
  const {closePgPoolForTests}=await vite.ssrLoadModule("/lib/storage/pg.ts");
- try{const r=await restoreIntoEmptyStaging(recovered);console.log("Restored",r.restored,"verified shared records to empty local staging.");}finally{await closePgPoolForTests();}
+ try{const r=await restoreIntoEmptyStaging(recovered);console.log("Restored",r.restored,"verified approved workspace records to empty local staging.");}finally{await closePgPoolForTests();}
 } catch(e){console.error("Staging restore failed:",e.message);process.exitCode=1;}finally{await vite?.close();}

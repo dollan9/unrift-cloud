@@ -1,3 +1,5 @@
+import {nativeSchema,projectNative} from "./native-recovery";
+import {WorkspaceError} from "@/lib/workspace/types";
 import { markedPrivate } from "@/lib/knowledge-archive/contract";
 import { redactSecrets, sha256Hex, slugify } from "@/lib/workspace/security";
 import type {
@@ -154,6 +156,12 @@ export function normalizeIncomingEntity(
   const excludeFromArchive=markedPrivate(raw);
   let payload: Record<string, unknown>;
 
+  if(nativeSchema(canonicalType)){
+    const native=projectNative(canonicalType,{...raw,projectId});
+    if(!native||native.id!==entityId||(native.project_id??null)!==projectId)
+      throw new WorkspaceError("VALIDATION","Native record is invalid or contains unsupported private data.",400);
+    return {canonicalType,projectId,payload:native,searchText:extractSearchText(canonicalType,native)};
+  }
   if (canonicalType === "project") {
     const name = asString(raw.name || raw.title, entityId).trim() || entityId;
     const rawStatus = asString(raw.status, "active").toLowerCase();
@@ -476,6 +484,14 @@ export function extractSearchText(entityType: string, payload: Record<string, un
     "content",
     "body",
     "currentState",
+    "body_md",
+    "vision_summary",
+    "architecture_summary",
+    "goal",
+    "task_title",
+    "task_objective",
+    "purpose",
+    "decision_rationale",
     "preventionFix",
     "rootCause",
     "pathOrUrl",

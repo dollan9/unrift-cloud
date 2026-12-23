@@ -1,3 +1,4 @@
+import {nativeScope,NATIVE_KINDS} from "@/lib/storage/native-recovery";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -1020,7 +1021,7 @@ export class WorkspaceStore {
   ): Promise<ProjectChangesSince> {
     const project = await this.getProject(projectId, principal);
     const sync = this.isPg
-      ? await pgPullSyncChanges({ sinceSeq, projectId: project.id, limit: 201 })
+      ? await pgPullSyncChanges({ sinceSeq, projectId: project.id, limit: 201, allowedNativeKinds:NATIVE_KINDS.filter(k=>principal.scopes.includes("*")||principal.scopes.includes(nativeScope(k,"read")!)) })
       : await this.getSyncState(sinceSeq);
 
     const matching = sync.changes.filter(c => c.projectId === project.id || c.entityId === project.id);
@@ -3581,7 +3582,8 @@ export class WorkspaceStore {
       checkpoint:"continuity:write",artifact:"files:write",skill:"knowledge:write",rule:"rules:propose"};
     for (const c of changes) {
       const type = canonicalEntityType(c.entityType, c.payload);
-      const scope = writable[type] || (isIntelligenceEntityType(type) ? "memory:write" : null);
+      const scope = writable[type] || nativeScope(type,"write") || (isIntelligenceEntityType(type) ? "memory:write" : null);
+      if(nativeScope(type,"write")&&!this.isPg)throw new WorkspaceError("STORAGE_UNAVAILABLE","Native recovery requires the PostgreSQL workspace.",503);
       if (typeof scope !== "string") throw new WorkspaceError("VALIDATION", "Unsupported raw sync entity type; use its dedicated operation.", 400);
       assertScope(principal, scope);
       if (type === "project" && c.op === "delete") assertScope(principal, "project:delete");
@@ -3819,6 +3821,7 @@ export class WorkspaceStore {
         projectId: opts.projectId,
         types: opts.types,
         allowedProjectIds: principal.allowedProjectIds,
+        allowedNativeKinds:NATIVE_KINDS.filter(k=>principal.scopes.includes("*")||principal.scopes.includes(nativeScope(k,"read")!)),
         limit: opts.limit,
       });
     }
@@ -3903,7 +3906,7 @@ export class WorkspaceStore {
         const snapshot=emptyWorkspaceState();
         const kinds: Record<string,keyof WorkspaceStateData> = {project:"projects",milestone:"milestones",task:"tasks",document:"docs",database:"databases",channel:"channels",message:"messages",checkpoint:"checkpoints",handoff:"handoffs",assistant:"assistants",approval:"approvals",automation:"automations",artifact:"artifacts"};
         for (const kind of INTELLIGENCE_ENTITY_TYPES) kinds[kind]="intelligence";
-        const allowed=[...Object.keys(kinds),"graph_node","graph_edge","project_link","relationship","action"];
+        const allowed=[...Object.keys(kinds),...NATIVE_KINDS,"graph_node","graph_edge","project_link","relationship","action"];
         const entities=await client.query("SELECT entity_type,COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities WHERE workspace_id=$1 AND NOT deleted AND entity_type=ANY($2::text[]) ORDER BY entity_type,entity_id",[ws, Object.keys(kinds)]);
         for(const key of new Set(Object.values(kinds))) (snapshot[key] as unknown[]).length=0;
         for(const row of entities.rows) (snapshot[kinds[row.entity_type]!] as unknown[]).push(row.payload);
