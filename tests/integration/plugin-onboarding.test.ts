@@ -73,6 +73,7 @@ describe("Native plugin sign-in, discovery and permission enforcement", () => {
     expect((await identity.json()).result.identity.id).toBe(grant.agent.id);
     const verified=await (await check()).json();
     expect(verified.connection.status).toBe("connected");
+    expect(verified.agent.connectionState).toBe("idle");
     expect(verified.connection.lastOp).toBe("agent.self");
     expect(JSON.stringify(verified)).not.toContain(grant.accessToken);
     expect(JSON.stringify(verified)).not.toContain(grant.refreshToken);

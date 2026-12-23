@@ -587,6 +587,9 @@ export async function gatewayExecute(
         store.listHandoffs(undefined, principal),
         store.listIntelligence({ kind: "rule" }, principal),
       ]);
+      if (agent?.connectionState === "registered" && principal.role === "assistant") {
+        await aStore.recordIdentityContact(agent.id);
+      }
       const matchIds = new Set([principal.id, agent?.id].filter((x): x is string => Boolean(x)));
       return {
         identity: agent

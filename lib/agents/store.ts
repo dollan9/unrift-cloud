@@ -840,6 +840,24 @@ export class AgentsStore {
     );
   }
 
+  /** First authenticated identity retrieval confirms contact, not a running task or execution. */
+  async recordIdentityContact(agentId: string): Promise<void> {
+    if (this.mode === "memory") {
+      const current = this.mem.agents.get(agentId);
+      if (current?.authState === "authorized" && current.connectionState === "registered") {
+        current.connectionState = "idle";
+        current.lastActivityAt = nowIso();
+        current.updatedAt = current.lastActivityAt;
+      }
+      return;
+    }
+    await pgQuery(
+      `UPDATE agents SET connection_state='idle', last_activity_at=NOW(), updated_at=NOW()
+       WHERE workspace_id=$1 AND id=$2 AND auth_state='authorized' AND connection_state='registered'`,
+      [DEFAULT_WS, agentId],
+    );
+  }
+
   // ── Heartbeat & Execution Instances ───────────────────────────────────────
   async recordHeartbeat(
     agentId: string,

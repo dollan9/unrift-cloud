@@ -107,6 +107,7 @@ suite("UNRIFT cross-provider canonical project workflow (isolated PostgreSQL)", 
       expect((await conns.getConnection(issued.connectionId)).status).toBe("authorized");
       const identity=await rest<{identity:{id:string,scopes:string[]}}>(issued.accessToken,"agent.self");
       expect(identity.identity.id).toBe(issued.agent.id);
+      expect((await store.getAgent(issued.agent.id))?.connectionState).toBe("idle");
       expect(GATEWAY_CAPABILITIES.every(cap=>identity.identity.scopes.includes(cap.scope))).toBe(true);
       const mcpIdentity=await rpc<typeof identity>(issued.accessToken,"unrift_agent_bootstrap",{});
       expect(mcpIdentity.identity).toEqual(identity.identity);
