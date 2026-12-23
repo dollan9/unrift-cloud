@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { get as blobGet, put as blobPut } from "@vercel/blob";
 import { WorkspaceError } from "@/lib/workspace/types";
 
 export interface StoredObjectMeta {
@@ -32,8 +33,8 @@ function getSafeLocalPath(rootDir: string, objectKey: string): string {
 }
 
 /**
- * Private persistent object storage adapter (Vercel Blob REST API, plus explicit local directory
- * storage when `UNRIFT_BLOB_LOCAL_DIR` is set for isolated self-hosted/testing).
+ * Private persistent object storage adapter backed by official `@vercel/blob` (`access: "private"`),
+ * with an explicit local directory backend when `UNRIFT_BLOB_LOCAL_DIR` is set for self-hosted/tests.
  * Fails explicitly with HTTP 503 when unconfigured — never fakes remote availability.
  */
 export async function putPrivateObject(input: {
@@ -48,31 +49,28 @@ export async function putPrivateObject(input: {
 
   const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
   if (token) {
-    const res = await fetch(`https://blob.vercel-storage.com/${encodeURIComponent(objectKey)}`, {
-      method: "PUT",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "x-content-type": input.contentType || "application/octet-stream",
-        "x-access": "private",
-        "x-add-random-suffix": "0",
-      },
-      body: Buffer.from(input.bytes),
-    });
-    if (!res.ok) {
+    try {
+      const result = await blobPut(objectKey, Buffer.from(input.bytes), {
+        access: "private",
+        addRandomSuffix: false,
+        allowOverwrite: true,
+        contentType: input.contentType || "application/octet-stream",
+        token,
+      });
+      return {
+        provider: "vercel-blob",
+        objectKey: result.pathname || objectKey,
+        sha256,
+        sizeBytes: input.bytes.byteLength,
+        url: result.url ?? null,
+      };
+    } catch (err) {
       throw new WorkspaceError(
         "STORAGE_ERROR",
-        `Object storage upload failed (HTTP ${res.status})`,
+        `Object storage upload failed: ${err instanceof Error ? err.message : String(err)}`,
         502,
       );
     }
-    const json = (await res.json().catch(() => ({}))) as { url?: string };
-    return {
-      provider: "vercel-blob",
-      objectKey,
-      sha256,
-      sizeBytes: input.bytes.byteLength,
-      url: json.url ?? null,
-    };
   }
 
   const localDir = process.env.UNRIFT_BLOB_LOCAL_DIR?.trim();
@@ -109,14 +107,24 @@ export async function getPrivateObject(input: {
     if (!token) {
       throw new WorkspaceError("STORAGE_UNAVAILABLE", "BLOB_READ_WRITE_TOKEN is not configured", 503);
     }
-    const targetUrl = input.url || `https://blob.vercel-storage.com/${encodeURIComponent(input.objectKey)}`;
-    const res = await fetch(targetUrl, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!res.ok) {
-      throw new WorkspaceError("NOT_FOUND", `Stored object could not be retrieved (HTTP ${res.status})`, res.status === 404 ? 404 : 502);
+    try {
+      const res = await blobGet(input.url || input.objectKey, {
+        access: "private",
+        token,
+      });
+      if (!res || res.statusCode !== 200 || !res.stream) {
+        throw new WorkspaceError("NOT_FOUND", "Stored object not found in private Blob store", 404);
+      }
+      const arr = await new Response(res.stream).arrayBuffer();
+      return Buffer.from(arr);
+    } catch (err) {
+      if (err instanceof WorkspaceError) throw err;
+      throw new WorkspaceError(
+        "STORAGE_ERROR",
+        `Stored object could not be retrieved: ${err instanceof Error ? err.message : String(err)}`,
+        502,
+      );
     }
-    return Buffer.from(await res.arrayBuffer());
   }
 
   if (input.provider === "local-blob") {
