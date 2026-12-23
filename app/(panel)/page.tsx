@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getAdapter } from "@/lib/adapter";
+import { swrFetch } from "@/lib/adapter/cache";
 import { appTimezone } from "@/lib/auth/config";
 import { formatBytes } from "@/lib/format/bytes";
 import { formatDayLabel, formatTime, todayKey } from "@/lib/format/time";
@@ -34,15 +35,19 @@ export default async function HomePage() {
       getSystemHealth(),
       (async () => {
         const adapter = getAdapter();
-        const health = await adapter.health();
-        if (health.status !== "connected") return { health, overview: null, error: health.message };
-        const overview = await Promise.race([
-          adapter.getOverview(today),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error("Upstream /overview timed out (>3.5s)")), 3500),
-          ),
-        ]);
-        return { health, overview, error: null };
+        const healthRes = await swrFetch("adapter:health", () => adapter.health(), {
+          ttlMs: 30_000,
+          coldTimeoutMs: 1200,
+        });
+        const health = healthRes.value;
+        if (!health || health.status !== "connected") {
+          return { health, overview: null, error: healthRes.error ?? health?.message ?? "Storage adapter warming" };
+        }
+        const ovRes = await swrFetch(`adapter:overview:${today}`, () => adapter.getOverview(today), {
+          ttlMs: 60_000,
+          coldTimeoutMs: 1200,
+        });
+        return { health, overview: ovRes.value, error: ovRes.error };
       })(),
     ]);
 

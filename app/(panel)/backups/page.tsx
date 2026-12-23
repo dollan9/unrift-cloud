@@ -1,14 +1,21 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getAdapter } from "@/lib/adapter";
+import { swrFetch } from "@/lib/adapter/cache";
 import { formatBytes } from "@/lib/format/bytes";
 
 export const dynamic = "force-dynamic";
 
 export default async function BackupsPage() {
   const adapter = getAdapter();
-  const health = await adapter.health();
-  const page = health.status === "connected" ? await adapter.listBackups({ limit: 20 }).catch(() => null) : null;
+  const hRes = await swrFetch("adapter:health", () => adapter.health(), { ttlMs: 30_000, coldTimeoutMs: 1200 });
+  const health = hRes.value;
+  const bRes =
+    health?.status === "connected"
+      ? await swrFetch("adapter:backups:20", () => adapter.listBackups({ limit: 20 }), { ttlMs: 30_000, coldTimeoutMs: 1200 })
+      : { value: null };
+  const page = bRes.value;
+  const statusLabel = health?.status ?? "warming";
   return (
     <>
       <PageHeader title="Backups & Recovery" subtitle="Versioned archives, integrity checks, and isolated restores.">
@@ -21,7 +28,7 @@ export default async function BackupsPage() {
             <thead><tr><th>ID</th><th>Created</th><th>Type</th><th>Size</th><th>Files</th><th>Status</th><th>Integrity</th></tr></thead>
             <tbody>
               {!page || page.items.length === 0 ? (
-                <tr><td colSpan={7} style={{ textAlign: "center", padding: 28, color: "var(--text-faint)" }}>No backups reported ({health.status}).</td></tr>
+                <tr><td colSpan={7} style={{ textAlign: "center", padding: 28, color: "var(--text-faint)" }}>No backups reported ({statusLabel}).</td></tr>
               ) : (
                 page.items.map((b) => (
                   <tr key={b.id}>

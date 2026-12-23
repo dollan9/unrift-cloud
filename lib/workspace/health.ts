@@ -1,4 +1,5 @@
 import { getAdapter } from "@/lib/adapter";
+import { swrFetch } from "@/lib/adapter/cache";
 import { getAuthConfig } from "@/lib/auth/config";
 import { getWorkspaceStore } from "./index";
 import type { ComponentHealth } from "./types";
@@ -86,9 +87,28 @@ export async function getSystemHealth(): Promise<{
     });
   }
 
-  // 4. Upstream adapter handshake + component details
+  // 4. Upstream adapter handshake (cached SWR so repeat probes are instant)
   const adapter = getAdapter();
-  const adapterHealth = await adapter.health();
+  const cachedHealth = await swrFetch(
+    "adapter:health",
+    () => adapter.health(),
+    { ttlMs: 30_000, maxStaleMs: 10 * 60_000, coldTimeoutMs: 2500 },
+  );
+  const adapterHealth = cachedHealth.value ?? {
+    status: "degraded" as const,
+    mode: "live" as const,
+    protocolVersion: "1.0",
+    endpointLabel: null,
+    latencyMs: null,
+    lastHandshakeAt: null,
+    sse: "disconnected" as const,
+    message: cachedHealth.error ?? "Adapter health warming in background",
+    capabilities: {
+      overview: false, storage: false, explorer: false, downloads: false,
+      backups: false, restore: false, integrity: false, pairing: false,
+      devices: false, policy: false, events: false,
+    },
+  };
   components.push({
     id: "adapter",
     label: "Storage adapter handshake",

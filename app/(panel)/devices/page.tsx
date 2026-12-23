@@ -1,13 +1,20 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getAdapter } from "@/lib/adapter";
+import { swrFetch } from "@/lib/adapter/cache";
 
 export const dynamic = "force-dynamic";
 
 export default async function DevicesPage() {
   const adapter = getAdapter();
-  const health = await adapter.health();
-  const devices = health.status === "connected" ? await adapter.listDevices().catch(() => []) : [];
+  const hRes = await swrFetch("adapter:health", () => adapter.health(), { ttlMs: 30_000, coldTimeoutMs: 1200 });
+  const health = hRes.value;
+  const dRes =
+    health?.status === "connected"
+      ? await swrFetch("adapter:devices", () => adapter.listDevices(), { ttlMs: 30_000, coldTimeoutMs: 1200 })
+      : { value: [] };
+  const devices = dRes.value ?? [];
+  const statusLabel = health?.status ?? "warming";
   return (
     <>
       <PageHeader title="Devices" subtitle="Paired desktops, servers, mobile clients, and revocation history.">
@@ -19,7 +26,7 @@ export default async function DevicesPage() {
             <thead><tr><th>Name</th><th>Kind</th><th>Status</th><th>Platform</th><th>Version</th><th>Last seen</th></tr></thead>
             <tbody>
               {devices.length === 0 ? (
-                <tr><td colSpan={6} style={{ textAlign: "center", padding: 28, color: "var(--text-faint)" }}>No paired devices reported ({health.status}).</td></tr>
+                <tr><td colSpan={6} style={{ textAlign: "center", padding: 28, color: "var(--text-faint)" }}>No paired devices reported ({statusLabel}).</td></tr>
               ) : (
                 devices.map((d) => (
                   <tr key={d.id}>

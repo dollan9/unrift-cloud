@@ -100,17 +100,18 @@
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 4.5px 9px;
   border-radius: var(--radius-md);
   font-size: 12.5px;
   font-weight: 450;
   color: var(--text-secondary);
   text-decoration: none;
   margin-bottom: 1px;
-  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+  transition: background 90ms var(--ease), color 90ms var(--ease);
 }
 
 .nav-item:hover {
@@ -119,9 +120,20 @@
 }
 
 .nav-item[aria-current="page"] {
-  background: var(--surface-3);
+  background: var(--accent-soft);
   color: var(--text);
-  font-weight: 550;
+  font-weight: 560;
+}
+
+.nav-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--accent);
 }
 
 .nav-item-label {
@@ -199,11 +211,29 @@
   gap: 12px;
 }
 
-.ws-card {
+.ws-kpi {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 110ms var(--ease), transform 110ms var(--ease), background 110ms var(--ease);
+}
+
+a.ws-kpi:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  transform: translateY(-1px);
+}
+
+.ws-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 15px 17px;
+  transition: border-color 110ms var(--ease);
 }
 
 .ws-card-head {
@@ -211,12 +241,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 10px;
+  margin-bottom: 11px;
 }
 
 .ws-card-title {
   font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text);
   margin: 0;
   display: flex;
@@ -224,14 +255,17 @@
   gap: 6px;
 }
 
-.ws-kpi {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* Shimmer loading skeleton */
+@keyframes wsShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.ws-skel {
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: wsShimmer 1.3s ease-in-out infinite;
 }
 
 .ws-kpi-label {

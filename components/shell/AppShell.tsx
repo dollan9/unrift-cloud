@@ -29,7 +29,7 @@ function healthDotClass(status: string): string {
 }
 
 export function AppShell({
-  systemHealth,
+  systemHealth: initialHealth,
   account,
   version,
   pendingApprovals = 0,
@@ -47,6 +47,7 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [systemHealth, setSystemHealth] = useState(initialHealth);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -119,6 +120,29 @@ export function AppShell({
     setHealthOpen(false);
   }, [pathname]);
 
+  // Fetch component health asynchronously in the background (never blocks tab switches)
+  useEffect(() => {
+    let active = true;
+    const loadHealth = () => {
+      fetch("/api/workspace/health", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (active && data && Array.isArray(data.components)) {
+            setSystemHealth(data);
+          }
+        })
+        .catch(() => {
+          // Keep last known health; never crash navigation
+        });
+    };
+    loadHealth();
+    const timer = window.setInterval(loadHealth, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -163,11 +187,13 @@ export function AppShell({
 
   const initial = account.name.trim().charAt(0).toUpperCase() || "U";
   const overallLabel =
-    systemHealth.overall === "healthy"
-      ? "All systems healthy"
-      : systemHealth.overall === "degraded"
-        ? "Partial / degraded"
-        : "System unavailable";
+    systemHealth.components.length === 0
+      ? "Checking status…"
+      : systemHealth.overall === "healthy"
+        ? "All systems healthy"
+        : systemHealth.overall === "degraded"
+          ? "Partial / degraded"
+          : "System unavailable";
 
   return (
     <>

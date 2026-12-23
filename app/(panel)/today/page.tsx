@@ -3,6 +3,7 @@ import { DateNav } from "@/components/home/DateNav";
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getAdapter } from "@/lib/adapter";
+import { swrFetch } from "@/lib/adapter/cache";
 import { appTimezone } from "@/lib/auth/config";
 import { formatDayLabel, formatTime, isValidDateKey, todayKey } from "@/lib/format/time";
 import { getWorkspaceStore } from "@/lib/workspace";
@@ -29,13 +30,19 @@ export default async function TodayPage({
     store.listHandoffs(),
     (async () => {
       const adapter = getAdapter();
-      const health = await adapter.health();
-      if (health.status !== "connected") return { overview: null, error: health.message || "Storage adapter not connected" };
-      const overview = await Promise.race([
-        adapter.getOverview(date),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Upstream /overview timed out (>3.5s)")), 3500)),
-      ]);
-      return { overview, error: null };
+      const healthRes = await swrFetch("adapter:health", () => adapter.health(), {
+        ttlMs: 30_000,
+        coldTimeoutMs: 1200,
+      });
+      const health = healthRes.value;
+      if (!health || health.status !== "connected") {
+        return { overview: null, error: healthRes.error ?? health?.message ?? "Storage adapter warming" };
+      }
+      const ovRes = await swrFetch(`adapter:overview:${date}`, () => adapter.getOverview(date), {
+        ttlMs: 60_000,
+        coldTimeoutMs: 1200,
+      });
+      return { overview: ovRes.value, error: ovRes.error };
     })(),
   ]);
 
