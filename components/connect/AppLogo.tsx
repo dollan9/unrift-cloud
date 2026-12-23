@@ -9,6 +9,8 @@ const LOCAL_BRAND_SLUGS = new Set([
   "google-calendar",
   "google-sheets",
   "google-docs",
+  "google",
+  "xai",
   "linear",
   "notion",
   "slack",

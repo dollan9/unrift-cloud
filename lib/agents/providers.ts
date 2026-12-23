@@ -86,7 +86,7 @@ export const AGENT_PLATFORMS: AgentPlatformDescriptor[] = [
     label: "Grok Autonomous Agent",
     providerId: "xai",
     providerName: "xAI",
-    logoSlug: "x",
+    logoSlug: "xai",
     supportLevel: "partial",
     summary: "xAI Grok research and social-trend agent operating via authenticated REST Gateway or MCP-enabled runner.",
     protocolNote: "Authenticate via Bearer agent token against /api/gateway/execute and /api/gateway/openapi.json (or /api/mcp on MCP-enabled tool runners).",

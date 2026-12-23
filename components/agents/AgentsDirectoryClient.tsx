@@ -3,19 +3,18 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AgentAvatar } from "@/components/agents/AgentAvatar";
+import { ConnectAgentModal } from "@/components/agents/ConnectAgentModal";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Dialog } from "@/components/ui/Dialog";
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/components/ui/Toast";
-import { AGENT_PLATFORMS, buildAgentConnectionSnippet, getAgentPlatform } from "@/lib/agents/providers";
+import { buildAgentConnectionSnippet, getAgentPlatform } from "@/lib/agents/providers";
 import type {
   AgentAccessRequest,
-  AgentPlatformId,
   AgentRecord,
   ProvisionedAgentResult,
 } from "@/lib/agents/types";
-import type { PermissionProfile } from "@/lib/workspace/types";
 
 function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "No activity yet";
@@ -66,23 +65,11 @@ export function AgentsDirectoryClient({
   const [authFilter, setAuthFilter] = useState("all");
   const [sort, setSort] = useState<"activity" | "name" | "created">("activity");
 
-  // Registration dialog
-  const [registerOpen, setRegisterOpen] = useState(false);
-  const [platformId, setPlatformId] = useState<AgentPlatformId>("claude-agent");
-  const [name, setName] = useState("");
-  const [role, setRole] = useState("Autonomous Researcher");
-  const [description, setDescription] = useState("");
-  const [externalId, setExternalId] = useState("");
-  const [modelName, setModelName] = useState("");
-  const [permissionProfile, setPermissionProfile] = useState<PermissionProfile>("collaborator");
-  const [allProjectsFlag, setAllProjectsFlag] = useState(true);
-  const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
-  const [submitting, setSubmitting] = useState(false);
+  // Connect Agent modal (simplified consumer-grade onboarding)
+  const [connectOpen, setConnectOpen] = useState(false);
 
-  // One-time credential result dialog
+  // One-time credential result dialog (used when approving external enrollment requests)
   const [provisioned, setProvisioned] = useState<ProvisionedAgentResult | null>(null);
-
-  const selectedPlatform = getAgentPlatform(platformId);
 
   const uniqueRoles = useMemo(
     () => Array.from(new Set(agents.map((a) => a.role))).sort((a, b) => a.localeCompare(b)),
@@ -119,45 +106,6 @@ export function AgentsDirectoryClient({
     };
     setAgents(json.agents);
     setRequests(json.pendingRequests);
-  }
-
-  async function handleRegister(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/agents", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim(),
-          platformId,
-          role: role.trim() || "Autonomous Agent",
-          description: description.trim(),
-          externalAgentId: externalId.trim() || null,
-          modelName: modelName.trim() || null,
-          permissionProfile,
-          allowedProjectIds: allProjectsFlag ? null : selectedProjects,
-        }),
-      });
-      const json = (await res.json()) as ProvisionedAgentResult & { error?: string };
-      if (!res.ok) throw new Error(json.error ?? "Failed to register agent");
-      setRegisterOpen(false);
-      setProvisioned(json);
-      setName("");
-      setDescription("");
-      setExternalId("");
-      setModelName("");
-      await refreshList();
-      toast({ title: `${json.agent.name} registered`, message: "Copy the one-time credentials now.", kind: "success" });
-    } catch (err) {
-      toast({
-        title: "Registration failed",
-        message: err instanceof Error ? err.message : "Error",
-        kind: "error",
-      });
-    } finally {
-      setSubmitting(false);
-    }
   }
 
   async function handleRequestDecision(requestId: string, action: "approve" | "reject") {
@@ -226,9 +174,9 @@ export function AgentsDirectoryClient({
         subtitle="Manage your autonomous AI workforce with persistent identities, scoped cloud access, and shared intelligence."
       >
         {isOwner ? (
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setRegisterOpen(true)}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setConnectOpen(true)}>
             <Icon name="plus" size={13} />
-            Register Agent
+            Connect an agent
           </button>
         ) : null}
       </PageHeader>
@@ -406,9 +354,9 @@ export function AgentsDirectoryClient({
                 : "Adjust your search or filter selections to view matching workforce agents."}
             </p>
             {isOwner && agents.length === 0 ? (
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => setRegisterOpen(true)}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setConnectOpen(true)}>
                 <Icon name="plus" size={13} />
-                Register your first agent
+                Connect an agent
               </button>
             ) : null}
           </div>
@@ -535,110 +483,14 @@ export function AgentsDirectoryClient({
         ) : null}
       </div>
 
-      {/* Register Agent Modal */}
-      <Dialog
-        open={registerOpen}
-        onClose={() => setRegisterOpen(false)}
-        title="Register Autonomous Agent"
-        description="Each agent receives its own persistent Agent ID, delegated credential grant, and isolated permissions. Multiple agents from the same provider stay distinct."
-        width={640}
-      >
-        <form onSubmit={handleRegister} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <label className="field">
-            <span>Platform</span>
-            <select value={platformId} onChange={(e) => setPlatformId(e.target.value as AgentPlatformId)}>
-              {AGENT_PLATFORMS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.providerName} — {p.label} ({p.supportLevel})
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div
-            style={{
-              padding: "10px 12px",
-              borderRadius: "var(--radius-md)",
-              border: "1px solid var(--border)",
-              background: "var(--bg-subtle)",
-              fontSize: 12,
-              lineHeight: 1.45,
-              color: "var(--text-secondary)",
-            }}
-          >
-            <div><strong>Integration:</strong> {selectedPlatform.protocolNote}</div>
-            <div style={{ marginTop: 4, color: "var(--text-muted)" }}><strong>Known limitation:</strong> {selectedPlatform.limitationNote}</div>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            <label className="field">
-              <span>Agent name</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Market Research Dot" required />
-            </label>
-            <label className="field">
-              <span>Role</span>
-              <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="e.g. Market Researcher" required />
-            </label>
-          </div>
-
-          <label className="field">
-            <span>Description & responsibilities</span>
-            <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this digital employee owns inside your workspace..." />
-          </label>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            <label className="field">
-              <span>External agent ID (optional)</span>
-              <input value={externalId} onChange={(e) => setExternalId(e.target.value)} placeholder="Provider-assigned ID" />
-            </label>
-            <label className="field">
-              <span>Model name (optional)</span>
-              <input value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="Leave blank if unknown" />
-            </label>
-          </div>
-
-          <label className="field">
-            <span>Permission profile</span>
-            <select value={permissionProfile} onChange={(e) => setPermissionProfile(e.target.value as PermissionProfile)}>
-              <option value="collaborator">Collaborator (tasks, memory, docs, messaging, delegation)</option>
-              <option value="full_workspace">Full Access (all operational capabilities; never owner admin)</option>
-              <option value="readonly">Read-Only (inspect authorized context only)</option>
-            </select>
-          </label>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
-              <input type="checkbox" checked={allProjectsFlag} onChange={(e) => setAllProjectsFlag(e.target.checked)} />
-              Access all authorized workspace projects
-            </label>
-            {!allProjectsFlag ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
-                {projects.map((p) => (
-                  <label key={p.id} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, padding: "4px 8px", border: "1px solid var(--border)", borderRadius: 6 }}>
-                    <input
-                      type="checkbox"
-                      checked={selectedProjects.includes(p.id)}
-                      onChange={(e) =>
-                        setSelectedProjects((prev) =>
-                          e.target.checked ? [...prev, p.id] : prev.filter((id) => id !== p.id),
-                        )
-                      }
-                    />
-                    {p.name}
-                  </label>
-                ))}
-              </div>
-            ) : null}
-          </div>
-
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRegisterOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={submitting}>
-              {submitting ? "Provisioning..." : "Create & Issue Credentials"}
-            </button>
-          </div>
-        </form>
-      </Dialog>
+      {/* Simplified Connect an Agent Onboarding Modal */}
+      <ConnectAgentModal
+        open={connectOpen}
+        onClose={() => setConnectOpen(false)}
+        onAgentConnected={() => {
+          void refreshList();
+        }}
+      />
 
       {/* One-time Provisioned Credentials Modal */}
       <Dialog

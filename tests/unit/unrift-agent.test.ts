@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createAgentSessionToken, verifyAgentSessionToken } from "@/lib/agents/browser-session";
+import { AgentInvitationsStore } from "@/lib/agents/invitations";
 import { AGENT_PLATFORMS, getAgentPlatform } from "@/lib/agents/providers";
 import { AgentsStore } from "@/lib/agents/store";
 import { ConnectionsStore } from "@/lib/connections/store";
@@ -188,5 +189,60 @@ describe("UNRIFT Agent — Autonomous Agent Integration & Workforce Management",
     )) as { desktopRequired: boolean; localOnly: { available: boolean } };
     expect(locality.desktopRequired).toBe(false);
     expect(locality.localOnly.available).toBe(false);
+  });
+
+  it("enforces single-use, replay-proof agent invitations and locks owner permission profile", async () => {
+    const invStore = new AgentInvitationsStore(true);
+    const created = await invStore.createInvitation({
+      platformId: "chatgpt-dots",
+      permissionProfile: "readonly",
+      allowedProjectIds: ["prj_safe"],
+      ttlMinutes: 15,
+      baseUrl: "https://unrift-cloud.vercel.app",
+    });
+
+    expect(created.inviteCode.startsWith("uinv_")).toBe(true);
+    // Prompt must NEVER contain permanent Bearer tokens
+    expect(created.prompt).not.toContain("uc_");
+    expect(created.prompt).not.toContain("ucr_");
+    expect(created.prompt).toContain(created.inviteCode);
+    expect(created.providerUrl).toBe("https://chatgpt.com");
+
+    const enrolled = await invStore.enrollWithInvite({
+      inviteCode: created.inviteCode,
+      name: "Strategy Dot",
+      role: "Strategist",
+      description: "Self-registered from OpenAI.",
+      modelName: "gpt-5",
+      baseUrl: "https://unrift-cloud.vercel.app",
+    });
+    expect(enrolled.provisioned.agent.name).toBe("Strategy Dot");
+    expect(enrolled.provisioned.agent.permissionProfile).toBe("readonly");
+    expect(enrolled.provisioned.agent.allowedProjectIds).toEqual(["prj_safe"]);
+    expect(enrolled.provisioned.accessToken.startsWith("uc_")).toBe(true);
+
+    // Replay attempt MUST fail with 409 CONFLICT
+    await expect(
+      invStore.enrollWithInvite({
+        inviteCode: created.inviteCode,
+        name: "Replay Attempt",
+        baseUrl: "https://unrift-cloud.vercel.app",
+      }),
+    ).rejects.toThrow(/already been used/i);
+
+    // Revoked invitation MUST fail
+    const second = await invStore.createInvitation({
+      platformId: "muse",
+      permissionProfile: "collaborator",
+      baseUrl: "https://unrift-cloud.vercel.app",
+    });
+    await invStore.revokeInvitation(second.invitation.id);
+    await expect(
+      invStore.enrollWithInvite({
+        inviteCode: second.inviteCode,
+        name: "Revoked Muse",
+        baseUrl: "https://unrift-cloud.vercel.app",
+      }),
+    ).rejects.toThrow(/revoked/i);
   });
 });

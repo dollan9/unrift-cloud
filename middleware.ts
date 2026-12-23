@@ -21,6 +21,7 @@ const PUBLIC_PATHS = new Set([
   "/api/devices/revoke",
   "/api/cloud-sync",
   "/api/agents/browser-session",
+  "/api/agents/enroll",
   "/.well-known/oauth-authorization-server",
   "/.well-known/oauth-protected-resource",
   "/.well-known/mcp",
