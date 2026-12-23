@@ -65,7 +65,25 @@ export async function GET(
   }
 
   if (!match) {
-    return new NextResponse("Not found", { status: 404, headers: { "Cache-Control": "public, max-age=86400" } });
+    const clean = raw.replace(/[^a-z0-9._-]/g, "");
+    const parts = clean.split(/[._/-]+/).filter(Boolean);
+    const initials = (
+      parts.slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("") ||
+      clean.slice(0, 2).toUpperCase() ||
+      "UN"
+    ).slice(0, 2);
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+    const hue = 195 + (hash % 45);
+    const monogramSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" role="img" aria-label="${initials}"><rect width="36" height="36" rx="8" fill="hsl(${hue} 48% 24%)"/><text x="18" y="22.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif" font-size="13" font-weight="700" fill="#f8fafc">${initials}</text></svg>`;
+    return new NextResponse(monogramSvg, {
+      status: 200,
+      headers: {
+        "Content-Type": "image/svg+xml; charset=utf-8",
+        "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
   }
 
   // Ensure dark-colored logos (e.g. GitHub #181717, Vercel #000000) sit visibly inside a crisp badge

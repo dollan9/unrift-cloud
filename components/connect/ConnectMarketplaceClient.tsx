@@ -400,9 +400,43 @@ export function ConnectMarketplaceClient({
     authFilter === "all" &&
     !connectedOnly &&
     sort === "recommended" &&
-    apps.length >= 4;
+    apps.length >= 6;
 
-  const recommendedApps = showRecommendedStrip ? apps.slice(0, 4) : [];
+  const recommendedApps = useMemo(() => {
+    if (!showRecommendedStrip) return [];
+    const flagshipOrder = [
+      "github",
+      "gmail",
+      "slack",
+      "linear",
+      "notion",
+      "google-drive",
+      "vercel",
+      "supabase",
+      "stripe",
+      "figma",
+    ];
+    const picked: ConnectCatalogApp[] = [];
+    for (const slug of flagshipOrder) {
+      const found = apps.find((a) => a.slug === slug);
+      if (found) picked.push(found);
+      if (picked.length === 4) break;
+    }
+    for (const app of apps) {
+      if (picked.length >= 4) break;
+      if (!picked.some((p) => p.slug === app.slug)) picked.push(app);
+    }
+    return picked;
+  }, [showRecommendedStrip, apps]);
+
+  const recommendedSlugSet = useMemo(
+    () => new Set(recommendedApps.map((a) => a.slug)),
+    [recommendedApps],
+  );
+  const gridApps = useMemo(
+    () => (showRecommendedStrip ? apps.filter((a) => !recommendedSlugSet.has(a.slug)) : apps),
+    [showRecommendedStrip, apps, recommendedSlugSet],
+  );
   const sortedCategories = useMemo(() => {
     return [...CONNECT_CATEGORIES]
       .filter((c) => c.id !== "all")
@@ -581,7 +615,11 @@ export function ConnectMarketplaceClient({
                               </div>
                               <p className="mkt-card-desc">{app.description}</p>
                               <div className="mkt-card-foot">
-                                <span>{toolCount > 0 ? `${toolCount} tools` : SOURCE_BADGE[app.providerKind] ?? "Integration"}</span>
+                                <span>
+                                  {toolCount > 0
+                                    ? `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`
+                                    : SOURCE_BADGE[app.providerKind] ?? "Integration"}
+                                </span>
                                 <span>{SOURCE_BADGE[app.providerKind] ?? "Official"}</span>
                               </div>
                             </button>
@@ -594,14 +632,18 @@ export function ConnectMarketplaceClient({
                   <section>
                     <div className="mkt-section-head">
                       <h2 className="mkt-section-title">
-                        {hasActiveFilters ? "Matching integrations" : "All integrations"}
+                        {hasActiveFilters
+                          ? "Matching integrations"
+                          : showRecommendedStrip
+                            ? "More integrations"
+                            : "All integrations"}
                       </h2>
                       <span style={{ fontSize: 12, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
                         {loadingCatalog ? "Updating..." : `${total.toLocaleString()} results`}
                       </span>
                     </div>
 
-                    {apps.length === 0 ? (
+                    {gridApps.length === 0 ? (
                       <div
                         style={{
                           padding: "36px 20px",
@@ -630,7 +672,7 @@ export function ConnectMarketplaceClient({
                       </div>
                     ) : (
                       <div className="mkt-grid">
-                        {apps.map((app) => {
+                        {gridApps.map((app) => {
                           const isConnected = connectedSlugSet.has(app.slug);
                           const toolCount = Math.max(app.actionCount, app.actions.length);
                           return (

@@ -579,6 +579,7 @@ export class ConnectStore {
     }
 
     const run = async () => {
+      await this.ensurePgDefaults();
       const requested = options?.sources ?? ["remote_mcp", "apis_guru", "nango_oss"];
       const errors: Record<string, string> = {};
       const providersSynced: string[] = [];

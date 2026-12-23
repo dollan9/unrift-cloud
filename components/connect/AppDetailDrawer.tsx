@@ -16,6 +16,7 @@ const AUTH_LABEL: Record<string, string> = {
   oauth2: "OAuth 2.0",
   api_key: "API Key",
   bearer: "Bearer Token",
+  pat: "Personal Access Token",
   composio_managed: "Managed OAuth",
   nango_managed: "Managed OAuth",
   service_account: "Service Account",
