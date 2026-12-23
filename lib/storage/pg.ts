@@ -1,10 +1,11 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 import { WorkspaceError } from "@/lib/workspace/types";
 
 const g = globalThis as typeof globalThis & {
   __unriftPgPool?: Pool;
+  __unriftPgPoolUrl?: string;
   __unriftPgMigrated?: Promise<void>;
 };
 
@@ -25,12 +26,18 @@ function getConnectionString(): string {
 }
 
 export function getPgPool(): Pool {
-  if (g.__unriftPgPool) return g.__unriftPgPool;
   const connectionString = getConnectionString();
+  if (g.__unriftPgPool && g.__unriftPgPoolUrl === connectionString) {
+    return g.__unriftPgPool;
+  }
+  if (g.__unriftPgPool) {
+    void g.__unriftPgPool.end().catch(() => undefined);
+    g.__unriftPgMigrated = undefined;
+  }
   const isLocal = /localhost|127\.0\.0\.1/.test(connectionString);
   const pool = new Pool({
     connectionString,
-    max: process.env.VERCEL ? 4 : 10,
+    max: process.env.VERCEL ? 4 : 12,
     idleTimeoutMillis: 15_000,
     connectionTimeoutMillis: 8_000,
     ssl: isLocal ? undefined : { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== "0" },
@@ -39,22 +46,67 @@ export function getPgPool(): Pool {
     // Individual queries surface errors explicitly; avoid unhandled process crashes.
   });
   g.__unriftPgPool = pool;
+  g.__unriftPgPoolUrl = connectionString;
   return pool;
+}
+
+export async function closePgPoolForTests(): Promise<void> {
+  if (g.__unriftPgPool) {
+    await g.__unriftPgPool.end().catch(() => undefined);
+    g.__unriftPgPool = undefined;
+    g.__unriftPgPoolUrl = undefined;
+  }
+  g.__unriftPgMigrated = undefined;
 }
 
 export async function ensurePgMigrated(): Promise<void> {
   if (g.__unriftPgMigrated) return g.__unriftPgMigrated;
   g.__unriftPgMigrated = (async () => {
     const pool = getPgPool();
-    const sqlPath = join(process.cwd(), "migrations", "001_unrift_cloud_schema.sql");
-    const ddl = await readFile(sqlPath, "utf8");
+    const migrationsDir = join(process.cwd(), "migrations");
+    const files = (await readdir(migrationsDir))
+      .filter((f) => /^\d+_.*\.sql$/i.test(f))
+      .sort((a, b) => a.localeCompare(b));
+
     const client = await pool.connect();
     try {
-      await client.query("BEGIN");
-      await client.query(ddl);
-      await client.query("COMMIT");
+      // Ensure schema_migrations exists before checking applied versions.
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          version TEXT PRIMARY KEY,
+          applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      // Serialize concurrent cold-start migrations across multiple serverless instances.
+      await client.query("SELECT pg_advisory_lock(88421001)");
+      try {
+        const appliedRes = await client.query<{ version: string }>(
+          "SELECT version FROM schema_migrations",
+        );
+        const applied = new Set(appliedRes.rows.map((r) => r.version));
+
+        for (const file of files) {
+          const version = file.replace(/\.sql$/i, "");
+          if (applied.has(version)) continue;
+          const ddl = await readFile(join(migrationsDir, file), "utf8");
+          await client.query("BEGIN");
+          try {
+            await client.query(ddl);
+            await client.query(
+              "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING",
+              [version],
+            );
+            await client.query("COMMIT");
+            applied.add(version);
+          } catch (inner) {
+            await client.query("ROLLBACK").catch(() => undefined);
+            throw inner;
+          }
+        }
+      } finally {
+        await client.query("SELECT pg_advisory_unlock(88421001)").catch(() => undefined);
+      }
     } catch (err) {
-      await client.query("ROLLBACK").catch(() => undefined);
       g.__unriftPgMigrated = undefined;
       throw new WorkspaceError(
         "STORAGE_UNAVAILABLE",
@@ -76,6 +128,7 @@ export async function pgQuery<T extends QueryResultRow = QueryResultRow>(
   try {
     return await getPgPool().query<T>(text, params);
   } catch (err) {
+    if (err instanceof WorkspaceError) throw err;
     throw new WorkspaceError(
       "STORAGE_ERROR",
       `Database query failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -108,16 +161,25 @@ export async function pgTransaction<T>(fn: (client: PoolClient) => Promise<T>): 
 export async function pgHealthCheck(): Promise<{
   ok: boolean;
   latencyMs: number;
+  appliedMigrations: string[];
   error: string | null;
 }> {
   const started = Date.now();
   try {
-    await pgQuery("SELECT 1 AS ok");
-    return { ok: true, latencyMs: Date.now() - started, error: null };
+    const res = await pgQuery<{ version: string }>(
+      "SELECT version FROM schema_migrations ORDER BY version ASC",
+    );
+    return {
+      ok: true,
+      latencyMs: Date.now() - started,
+      appliedMigrations: res.rows.map((r) => r.version),
+      error: null,
+    };
   } catch (err) {
     return {
       ok: false,
       latencyMs: Date.now() - started,
+      appliedMigrations: [],
       error: err instanceof Error ? err.message : "Database unavailable",
     };
   }

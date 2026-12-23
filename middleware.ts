@@ -24,8 +24,17 @@ const PUBLIC_PATHS = new Set([
   "/.well-known/mcp",
 ]);
 
-function isPublic(pathname: string): boolean {
-  return PUBLIC_PATHS.has(pathname);
+function isPublic(pathname: string, hasBearer: boolean): boolean {
+  if (PUBLIC_PATHS.has(pathname)) return true;
+  // Authenticated machine Bearer access to private artifact upload/download (verified inside route handler).
+  if (
+    hasBearer &&
+    (pathname === "/api/workspace/artifacts/upload" ||
+      /^\/api\/workspace\/artifacts\/[^/]+\/download$/.test(pathname))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export async function middleware(request: NextRequest) {
@@ -40,7 +49,8 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (isPublic(pathname)) return NextResponse.next();
+  const hasBearer = Boolean(request.headers.get("authorization")?.startsWith("Bearer "));
+  if (isPublic(pathname, hasBearer)) return NextResponse.next();
 
   if (!session) {
     if (pathname.startsWith("/api/")) {

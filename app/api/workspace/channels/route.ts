@@ -9,9 +9,19 @@ export async function GET(request: Request) {
   try {
     const principal = await resolvePrincipal();
     const store = getWorkspaceStore();
-    const channelId = searchParams(request).get("channelId");
+    const p = searchParams(request);
+    const channelId = p.get("channelId");
     if (channelId) {
-      return wsJson({ messages: await store.listMessages(channelId, principal) });
+      return wsJson({
+        messages: await store.listMessages(channelId, principal, {
+          afterId: p.get("afterId") || undefined,
+          since: p.get("since") || undefined,
+          threadRootId: p.get("threadRootId") || undefined,
+          savedOnly: p.get("savedOnly") === "1" || p.get("savedOnly") === "true",
+          search: p.get("q") || undefined,
+          limit: p.get("limit") ? Number(p.get("limit")) : undefined,
+        }),
+      });
     }
     return wsJson({ channels: await store.listChannels(principal) });
   } catch (error) {
@@ -39,6 +49,14 @@ export async function POST(request: Request) {
         principal,
       );
       return wsJson({ channel }, 201);
+    }
+
+    if (body.action === "edit_message" && typeof body.messageId === "string" && typeof body.body === "string") {
+      return wsJson({ message: await store.editMessage(body.messageId, body.body, principal) });
+    }
+
+    if (body.action === "delete_message" && typeof body.messageId === "string") {
+      return wsJson(await store.deleteMessage(body.messageId, principal));
     }
 
     if (body.action === "toggle_flag" && typeof body.messageId === "string") {

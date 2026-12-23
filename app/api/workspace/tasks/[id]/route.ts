@@ -33,3 +33,15 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
     return wsError(error);
   }
 }
+
+export async function DELETE(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  const blocked = originGuard(request);
+  if (blocked) return blocked;
+  try {
+    const { id } = await ctx.params;
+    const principal = await resolvePrincipal();
+    return wsJson(await getWorkspaceStore().deleteTask(id, principal));
+  } catch (error) {
+    return wsError(error);
+  }
+}

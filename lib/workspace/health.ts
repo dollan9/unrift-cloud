@@ -1,13 +1,17 @@
 import { getAdapter } from "@/lib/adapter";
 import { swrFetch } from "@/lib/adapter/cache";
 import { getAuthConfig } from "@/lib/auth/config";
+import { getBlobProviderLabel, isBlobConfigured } from "@/lib/storage/blob";
+import { isPostgresConfigured, pgHealthCheck } from "@/lib/storage/pg";
+import { GATEWAY_CAPABILITIES } from "./gateway";
 import { getWorkspaceStore } from "./index";
 import type { ComponentHealth } from "./types";
 
 /**
  * Produces an honest, component-by-component health report.
- * A successful adapter /health handshake NEVER marks storage scans, overview,
- * workspace storage, or AI integrations as healthy on its own.
+ * - Executes a live PostgreSQL health probe with measured latency when DATABASE_URL is configured.
+ * - Reports exact GATEWAY_CAPABILITIES count and object storage availability.
+ * - Marks overall as "unavailable" when core durable workspace storage is unavailable.
  */
 export async function getSystemHealth(): Promise<{
   overall: "healthy" | "degraded" | "unavailable";
@@ -40,10 +44,30 @@ export async function getSystemHealth(): Promise<{
     checkedAt,
   });
 
-  // 3. Workspace Store
-  const ws = getWorkspaceStore();
+  // 3. Durable PostgreSQL probe (when configured)
+  let pgLatency: number | null = null;
+  if (isPostgresConfigured()) {
+    const pg = await pgHealthCheck();
+    pgLatency = pg.latencyMs;
+    components.push({
+      id: "database",
+      label: "PostgreSQL database",
+      status: pg.ok ? "healthy" : "unavailable",
+      latencyMs: pg.latencyMs,
+      message: pg.ok
+        ? `Connected (${pg.appliedMigrations.length} migration(s))`
+        : (pg.error ?? "PostgreSQL unreachable"),
+      checkedAt,
+    });
+  }
+
+  // 4. Workspace Store
+  let coreUnavailable = false;
   try {
+    const ws = getWorkspaceStore();
+    const t0 = Date.now();
     const wsHealth = await ws.health();
+    const wsLatency = pgLatency ?? Date.now() - t0;
     components.push({
       id: "workspaceStore",
       label: "Workspace store",
@@ -53,8 +77,8 @@ export async function getSystemHealth(): Promise<{
           : wsHealth.status === "healthy"
             ? "healthy"
             : "degraded",
-      latencyMs: null,
-      message: `${wsHealth.label} · ${wsHealth.counts.projects} projects, ${wsHealth.counts.tasks} tasks`,
+      latencyMs: wsLatency,
+      message: `${wsHealth.label} · ${wsHealth.counts.projects} projects, ${wsHealth.counts.tasks} tasks, ${wsHealth.counts.intelligence} intelligence`,
       checkedAt,
     });
     components.push({
@@ -65,7 +89,7 @@ export async function getSystemHealth(): Promise<{
       message:
         wsHealth.counts.conflicts > 0
           ? `${wsHealth.counts.conflicts} unresolved conflict(s) · seq ${wsHealth.syncSeq}`
-          : `Change cursor seq ${wsHealth.syncSeq}`,
+          : `Change cursor seq ${wsHealth.syncSeq} (${wsHealth.mode})`,
       checkedAt,
     });
     components.push({
@@ -73,10 +97,11 @@ export async function getSystemHealth(): Promise<{
       label: "AI Gateway (MCP / Code Mode)",
       status: "healthy",
       latencyMs: null,
-      message: `${wsHealth.counts.assistants} assistant(s) registered · 22 gateway operations`,
+      message: `${wsHealth.counts.assistants} assistant(s) registered · ${GATEWAY_CAPABILITIES.length} gateway operations`,
       checkedAt,
     });
   } catch (err) {
+    coreUnavailable = true;
     components.push({
       id: "workspaceStore",
       label: "Workspace store",
@@ -87,7 +112,20 @@ export async function getSystemHealth(): Promise<{
     });
   }
 
-  // 4. Upstream adapter handshake (cached SWR so repeat probes are instant)
+  // 5. Private Object Storage (Vercel Blob / Local Blob)
+  const blobReady = isBlobConfigured();
+  components.push({
+    id: "blobStorage",
+    label: "Private object storage",
+    status: blobReady ? "healthy" : "unconfigured",
+    latencyMs: null,
+    message: blobReady
+      ? `${getBlobProviderLabel()} active (authenticated downloads)`
+      : "BLOB_READ_WRITE_TOKEN not configured",
+    checkedAt,
+  });
+
+  // 6. Optional Upstream storage adapter handshake
   const adapter = getAdapter();
   const cachedHealth = await swrFetch(
     "adapter:health",
@@ -135,40 +173,17 @@ export async function getSystemHealth(): Promise<{
       message: s.message ?? (s.status === "healthy" ? "Reachable" : "Unavailable"),
       checkedAt,
     });
-  } else {
-    components.push({
-      id: "storage",
-      label: "Upstream storage",
-      status:
-        adapterHealth.mode === "unconfigured"
-          ? "unconfigured"
-          : adapterHealth.status === "connected"
-            ? "unknown"
-            : "unavailable",
-      latencyMs: null,
-      message:
-        adapterHealth.mode === "unconfigured"
-          ? "No storage backend configured"
-          : "Adapter does not report granular storage health yet",
-      checkedAt,
-    });
   }
 
-  if (adapterHealth.components?.scan) {
-    const sc = adapterHealth.components.scan;
-    components.push({
-      id: "scan",
-      label: "Storage tree scan cache",
-      status: sc.status === "healthy" ? "healthy" : sc.status === "warming" || sc.status === "degraded" ? "degraded" : "unknown",
-      latencyMs: null,
-      message: sc.message ?? `${sc.fileCount ?? "?"} files · ${sc.stale ? "stale" : "fresh"}`,
-      checkedAt,
-    });
-  }
-
+  const dbUnavailable = components.some((c) => c.id === "database" && c.status === "unavailable");
   const hasUnavailable = components.some((c) => c.status === "unavailable");
   const hasDegraded = components.some((c) => c.status === "degraded");
-  const overall = hasUnavailable ? "degraded" : hasDegraded ? "degraded" : "healthy";
+  const overall =
+    coreUnavailable || dbUnavailable
+      ? "unavailable"
+      : hasUnavailable || hasDegraded
+        ? "degraded"
+        : "healthy";
 
   return { overall, components, checkedAt };
 }

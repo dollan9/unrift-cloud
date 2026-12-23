@@ -37,7 +37,7 @@ export function getWorkspaceStore(): WorkspaceStore {
   } else if (isPostgresConfigured()) {
     globalWs.__unriftWorkspaceStore = new WorkspaceStore({
       filePath: null,
-      mode: "file",
+      mode: "postgres",
       label: "Durable PostgreSQL storage",
     });
   } else if (process.env.VERCEL && process.env.UNRIFT_ALLOW_EPHEMERAL !== "1") {

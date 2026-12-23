@@ -195,6 +195,7 @@ export interface DocVersion {
 export interface KnowledgeDoc {
   id: string;
   projectId: string | null;
+  parentId?: string | null;
   scope: EntityScope;
   title: string;
   slug: string;
@@ -239,13 +240,16 @@ export type DbPropertyType =
   | "text"
   | "number"
   | "select"
+  | "multi_select"
   | "status"
   | "date"
   | "checkbox"
   | "url"
-  | "relation";
+  | "relation"
+  | "rollup"
+  | "formula";
 
-export type DbViewType = "table" | "list" | "board" | "calendar" | "gallery";
+export type DbViewType = "table" | "list" | "board" | "calendar" | "gallery" | "timeline";
 
 export interface DbPropertyDef {
   id: string;
@@ -253,6 +257,10 @@ export interface DbPropertyDef {
   type: DbPropertyType;
   options?: string[];
   relationDbId?: string;
+  rollupRelationPropertyId?: string;
+  rollupTargetPropertyId?: string;
+  rollupAggregation?: "count" | "sum" | "avg" | "list";
+  formulaExpression?: string;
 }
 
 export interface DbViewDef {
@@ -390,7 +398,56 @@ export interface ProjectContextBundle {
   knowledge: { id: string; title: string; summary: string; verification: VerificationStatus }[];
   artifacts: { id: string; name: string; location: ArtifactLocation; pathOrUrl: string; checksum: string | null }[];
   nextRecommendedAction: string;
+  warnings?: string[];
+  freshness?: {
+    syncSeq: number;
+    latestCheckpointAgeHours: number | null;
+    latestHandoffAgeHours: number | null;
+    unresolvedConflicts: number;
+  };
   tokenEstimate: number;
+  generatedAt: string;
+}
+
+export interface ProjectDiscoveryMatch {
+  project: {
+    id: string;
+    slug: string;
+    name: string;
+    status: ProjectState;
+    priority: Priority;
+    objective: string;
+    repoRefs: RepoRef[];
+  };
+  score: number;
+  matchReasons: string[];
+  activeTaskCount: number;
+  latestHandoffAt: string | null;
+}
+
+export interface ProjectChangesSince {
+  projectId: string;
+  sinceSeq: number;
+  currentSeq: number;
+  changeCount: number;
+  summary: {
+    tasksChanged: number;
+    docsChanged: number;
+    intelligenceChanged: number;
+    messagesAdded: number;
+    checkpointsAdded: number;
+    handoffsAdded: number;
+  };
+  changes: {
+    seq: number;
+    entityType: string;
+    entityId: string;
+    op: "upsert" | "delete";
+    version: number;
+    deviceId: string;
+    title: string;
+    at: string;
+  }[];
   generatedAt: string;
 }
 

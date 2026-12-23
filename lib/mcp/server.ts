@@ -46,12 +46,37 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: "unrift_discover_project",
+    description: "Discover matching projects via natural language, repository URL, local workspace path, or active tasks.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        repoUrl: { type: "string" },
+        workspacePath: { type: "string" },
+        limit: { type: "number" },
+      },
+    },
+  },
+  {
     name: "unrift_bootstrap",
-    description: "One-shot project discovery & continuation bundle (requirements, checkpoint, handoff, decisions, rules, skills, mistakes, remaining tasks).",
+    description: "One-shot project discovery & continuation bundle (requirements, checkpoint, handoff, decisions, rules, skills, mistakes, remaining tasks, freshness).",
     inputSchema: {
       type: "object",
       required: ["projectId"],
       properties: { projectId: { type: "string" } },
+    },
+  },
+  {
+    name: "unrift_changes_since",
+    description: "Fetch a compact delta of everything changed in a project since a sync sequence cursor or last checkpoint.",
+    inputSchema: {
+      type: "object",
+      required: ["projectId"],
+      properties: {
+        projectId: { type: "string" },
+        sinceSeq: { type: "number" },
+      },
     },
   },
   {
@@ -160,8 +185,12 @@ export async function handleMcpRpc(
           data = found;
         } else if (name === "unrift_execute") {
           data = await gatewayExecute(store, String(args.op ?? ""), (args.args && typeof args.args === "object" ? args.args : {}) as Record<string, unknown>, principal);
+        } else if (name === "unrift_discover_project") {
+          data = await gatewayExecute(store, "project.discover", args, principal);
         } else if (name === "unrift_bootstrap") {
           data = await gatewayExecute(store, "project.context", args, principal);
+        } else if (name === "unrift_changes_since") {
+          data = await gatewayExecute(store, "project.changes_since", args, principal);
         } else if (name === "unrift_workspace_search") {
           data = await gatewayExecute(store, "workspace.search", args, principal);
         } else if (name === "unrift_handoff") {

@@ -2,6 +2,27 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isPostgresConfigured } from "@/lib/storage/pg";
+import {
+  pgAuthenticateToken,
+  pgCreateConnection,
+  pgCreateOAuthCode,
+  pgExchangeOAuthCode,
+  pgGetConnection,
+  pgGetDesktopDeviceByConnection,
+  pgGetOAuthClient,
+  pgListConnections,
+  pgListDesktopDevices,
+  pgRecordActivity,
+  pgRefreshWithToken,
+  pgRegisterDesktopDevice,
+  pgRegisterOAuthClient,
+  pgRemoveConnection,
+  pgRevokeConnection,
+  pgRevokeDesktopDevice,
+  pgRotateConnectionToken,
+  pgUpdateConnection,
+  pgUpdateDesktopDeviceHeartbeat,
+} from "@/lib/storage/pg-connections-repo";
 import { getHostTemplate } from "./hosts";
 import { scopesForProfile, stripProtectedScopes } from "./permissions";
 import {
@@ -111,12 +132,12 @@ export interface IssuedConnection {
 
 export class ConnectionsStore {
   private readonly filePath: string | null;
-  readonly mode: "file" | "memory" | "ephemeral";
+  readonly mode: "postgres" | "file" | "memory" | "ephemeral";
   private data: ConnectionsData;
   private initialized = false;
   private writeQueue: Promise<void> = Promise.resolve();
 
-  constructor(opts: { filePath: string | null; mode: "file" | "memory" | "ephemeral" }) {
+  constructor(opts: { filePath: string | null; mode: "postgres" | "file" | "memory" | "ephemeral" }) {
     this.filePath = opts.filePath;
     this.mode = opts.mode;
     this.data = {
@@ -130,6 +151,10 @@ export class ConnectionsStore {
   }
 
   async init(): Promise<void> {
+    if (this.mode === "postgres") {
+      this.initialized = true;
+      return;
+    }
     if (this.initialized) return;
     if (this.filePath) {
       try {
@@ -168,6 +193,7 @@ export class ConnectionsStore {
   }
 
   async listConnections(): Promise<SafeConnection[]> {
+    if (this.mode === "postgres") return pgListConnections();
     await this.init();
     return this.data.connections
       .slice()
@@ -176,6 +202,7 @@ export class ConnectionsStore {
   }
 
   async getConnection(id: string): Promise<SafeConnection> {
+    if (this.mode === "postgres") return pgGetConnection(id);
     await this.init();
     const conn = this.data.connections.find((c) => c.id === id);
     if (!conn) throw new WorkspaceError("NOT_FOUND", `Connection not found: ${id}`, 404);
@@ -192,6 +219,7 @@ export class ConnectionsStore {
     allowedProjectIds?: string[] | null;
     ttlDays?: number;
   }): Promise<IssuedConnection> {
+    if (this.mode === "postgres") return pgCreateConnection(input, FIRST_PARTY_DESKTOP_CLIENT_ID);
     await this.init();
     const name = input.name.trim();
     if (!name) throw new WorkspaceError("VALIDATION", "Connection name is required", 400);
@@ -254,6 +282,7 @@ export class ConnectionsStore {
       enabled?: boolean;
     },
   ): Promise<SafeConnection> {
+    if (this.mode === "postgres") return pgUpdateConnection(id, patch);
     await this.init();
     const conn = this.data.connections.find((c) => c.id === id);
     if (!conn) throw new WorkspaceError("NOT_FOUND", `Connection not found: ${id}`, 404);
@@ -277,6 +306,7 @@ export class ConnectionsStore {
   }
 
   async rotateConnectionToken(id: string, ttlDays = 90): Promise<IssuedConnection> {
+    if (this.mode === "postgres") return pgRotateConnectionToken(id, ttlDays);
     await this.init();
     const conn = this.data.connections.find((c) => c.id === id);
     if (!conn) throw new WorkspaceError("NOT_FOUND", `Connection not found: ${id}`, 404);
@@ -298,6 +328,7 @@ export class ConnectionsStore {
   }
 
   async revokeConnection(id: string): Promise<SafeConnection> {
+    if (this.mode === "postgres") return pgRevokeConnection(id);
     await this.init();
     const conn = this.data.connections.find((c) => c.id === id);
     if (!conn) throw new WorkspaceError("NOT_FOUND", `Connection not found: ${id}`, 404);
@@ -312,6 +343,7 @@ export class ConnectionsStore {
   }
 
   async removeConnection(id: string): Promise<void> {
+    if (this.mode === "postgres") return pgRemoveConnection(id);
     await this.init();
     const idx = this.data.connections.findIndex((c) => c.id === id);
     if (idx === -1) throw new WorkspaceError("NOT_FOUND", `Connection not found: ${id}`, 404);
@@ -320,6 +352,7 @@ export class ConnectionsStore {
   }
 
   async authenticateToken(rawToken: string): Promise<{ connection: ConnectionRecord; principal: Principal }> {
+    if (this.mode === "postgres") return pgAuthenticateToken(rawToken);
     await this.init();
     if (!rawToken || rawToken.length < 16) {
       throw new WorkspaceError("UNAUTHORIZED", "Invalid bearer token", 401);
@@ -344,6 +377,7 @@ export class ConnectionsStore {
     latencyMs: number,
     error: string | null = null,
   ): Promise<void> {
+    if (this.mode === "postgres") return pgRecordActivity(connectionId, op, latencyMs, error);
     await this.init();
     const conn = this.data.connections.find((c) => c.id === connectionId);
     if (!conn) return;
@@ -364,6 +398,7 @@ export class ConnectionsStore {
   }
 
   async refreshWithToken(rawRefreshToken: string): Promise<IssuedConnection> {
+    if (this.mode === "postgres") return pgRefreshWithToken(rawRefreshToken);
     await this.init();
     const candidate = sha256Hex(rawRefreshToken);
     const conn = this.data.connections.find(
@@ -380,6 +415,7 @@ export class ConnectionsStore {
     clientName: string;
     redirectUris: string[];
   }): Promise<OAuthClientRecord> {
+    if (this.mode === "postgres") return pgRegisterOAuthClient(input);
     await this.init();
     if (!input.redirectUris.length) {
       throw new WorkspaceError("VALIDATION", "At least one redirect_uri is required", 400);
@@ -404,7 +440,6 @@ export class ConnectionsStore {
   }
 
   async getOAuthClient(clientId: string): Promise<OAuthClientRecord | null> {
-    await this.init();
     if (clientId === FIRST_PARTY_DESKTOP_CLIENT_ID) {
       return {
         clientId: FIRST_PARTY_DESKTOP_CLIENT_ID,
@@ -414,6 +449,8 @@ export class ConnectionsStore {
         createdAt: "2026-01-01T00:00:00.000Z",
       };
     }
+    if (this.mode === "postgres") return pgGetOAuthClient(clientId);
+    await this.init();
     return this.data.oauthClients.find((c) => c.clientId === clientId) ?? null;
   }
 
@@ -426,6 +463,7 @@ export class ConnectionsStore {
 
   // --- First-party Desktop Device Registration (deduplicated by installationId) ---
   async listDesktopDevices(): Promise<DesktopDeviceRecord[]> {
+    if (this.mode === "postgres") return pgListDesktopDevices();
     await this.init();
     return this.data.devices
       .slice()
@@ -434,6 +472,7 @@ export class ConnectionsStore {
   }
 
   async getDesktopDeviceByConnection(connectionId: string): Promise<DesktopDeviceRecord | null> {
+    if (this.mode === "postgres") return pgGetDesktopDeviceByConnection(connectionId);
     await this.init();
     const d = this.data.devices.find((x) => x.connectionId === connectionId);
     return d ? structuredClone(d) : null;
@@ -452,6 +491,7 @@ export class ConnectionsStore {
     appVersion: string;
     syncConfig?: Partial<DesktopSyncConfig>;
   }): Promise<DesktopDeviceRecord> {
+    if (this.mode === "postgres") return pgRegisterDesktopDevice(input, DEFAULT_DESKTOP_SYNC_CONFIG);
     await this.init();
     const installationId = input.installationId.trim();
     if (!installationId || installationId.length > 128) {
@@ -517,6 +557,7 @@ export class ConnectionsStore {
       status?: "online" | "offline";
     },
   ): Promise<DesktopDeviceRecord | null> {
+    if (this.mode === "postgres") return pgUpdateDesktopDeviceHeartbeat(connectionId, patch);
     await this.init();
     const device = this.data.devices.find((d) => d.connectionId === connectionId);
     if (!device || device.status === "revoked") return null;
@@ -535,6 +576,7 @@ export class ConnectionsStore {
   }
 
   async revokeDesktopDevice(deviceIdOrConnectionId: string): Promise<DesktopDeviceRecord> {
+    if (this.mode === "postgres") return pgRevokeDesktopDevice(deviceIdOrConnectionId);
     await this.init();
     const device = this.data.devices.find(
       (d) => d.id === deviceIdOrConnectionId || d.connectionId === deviceIdOrConnectionId,
@@ -567,6 +609,7 @@ export class ConnectionsStore {
     codeChallenge: string;
     scopes: string[];
   }): Promise<string> {
+    if (this.mode === "postgres") return pgCreateOAuthCode(input);
     await this.init();
     const rawCode = mintToken("uc_code");
     this.data.oauthCodes.push({
@@ -590,6 +633,7 @@ export class ConnectionsStore {
     redirectUri: string;
     codeVerifier: string;
   }): Promise<IssuedConnection> {
+    if (this.mode === "postgres") return pgExchangeOAuthCode(input);
     await this.init();
     const codeHash = sha256Hex(input.code);
     const rec = this.data.oauthCodes.find((c) => safeHashEqual(c.codeHash, codeHash));
@@ -625,7 +669,7 @@ export function getConnectionsStore(): ConnectionsStore {
   } else if (mode === "mock") {
     g.__unriftConnectionsStore = new ConnectionsStore({ filePath: null, mode: "memory" });
   } else if (isPostgresConfigured()) {
-    g.__unriftConnectionsStore = new ConnectionsStore({ filePath: null, mode: "file" });
+    g.__unriftConnectionsStore = new ConnectionsStore({ filePath: null, mode: "postgres" });
   } else if (process.env.VERCEL && process.env.UNRIFT_ALLOW_EPHEMERAL !== "1") {
     throw new WorkspaceError(
       "STORAGE_UNAVAILABLE",

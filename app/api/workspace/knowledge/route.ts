@@ -49,6 +49,26 @@ export async function POST(request: Request) {
       return wsJson(result, 201);
     }
 
+    if (body.action === "delete_doc" && typeof body.id === "string") {
+      return wsJson(await store.deleteDoc(body.id, principal));
+    }
+    if (body.action === "get_section" && typeof body.id === "string" && typeof body.heading === "string") {
+      return wsJson(await store.getDocSection(body.id, body.heading, principal));
+    }
+    if (body.action === "patch_section" && typeof body.id === "string" && typeof body.heading === "string") {
+      const doc = await store.patchDocSection(
+        body.id,
+        {
+          heading: body.heading,
+          content: typeof body.content === "string" ? body.content : "",
+          expectedVersion: typeof body.expectedVersion === "number" ? body.expectedVersion : undefined,
+          summary: typeof body.summary === "string" ? body.summary : undefined,
+        },
+        principal,
+      );
+      return wsJson({ doc });
+    }
+
     if (body.entity === "doc") {
       if (typeof body.id === "string") {
         const doc = await store.updateDoc(body.id, body as never, principal);
@@ -59,6 +79,7 @@ export async function POST(request: Request) {
           title: typeof body.title === "string" ? body.title : "",
           content: typeof body.content === "string" ? body.content : "",
           projectId: typeof body.projectId === "string" ? body.projectId : null,
+          parentId: typeof body.parentId === "string" ? body.parentId : null,
           scope: body.scope === "project" ? "project" : "global",
           tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
           source: typeof body.source === "string" ? body.source : undefined,

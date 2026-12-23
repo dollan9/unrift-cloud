@@ -34,7 +34,9 @@ export const GATEWAY_CAPABILITIES: GatewayCapability[] = [
   { op: "project.create", category: "projects", scope: "project:write", summary: "Create a project with dedicated coordination channel", inputHint: "{ name, description?, objective?, requirements?, priority? }", schema: { type: "object", required: ["name"], properties: { name: { type: "string" }, description: { type: "string" }, objective: { type: "string" }, requirements: { type: "array", items: { type: "string" } }, specifications: { type: "string" }, priority: { type: "string" } } } },
   { op: "project.update", category: "projects", scope: "project:write", summary: "Update project metadata, specs, requirements, or status", inputHint: "{ projectId, ...fields, expectedVersion? }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" }, name: { type: "string" }, description: { type: "string" }, objective: { type: "string" }, specifications: { type: "string" }, requirements: { type: "array", items: { type: "string" } }, status: { type: "string" }, priority: { type: "string" }, expectedVersion: { type: "number" } } } },
   { op: "project.archive", category: "projects", scope: "project:write", summary: "Archive or restore a project", inputHint: "{ projectId, archived?: boolean }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" }, archived: { type: "boolean" } } } },
-  { op: "project.context", category: "continuity", scope: "project:read", summary: "Bootstrap compact project continuation bundle", inputHint: "{ projectId }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" } } } },
+  { op: "project.discover", category: "continuity", scope: "project:read", summary: "Discover matching projects by natural language, repo URL, local workspace path, or active tasks", inputHint: "{ query?, repoUrl?, workspacePath?, limit? }", schema: { type: "object", properties: { query: { type: "string" }, repoUrl: { type: "string" }, workspacePath: { type: "string" }, limit: { type: "number" } } } },
+  { op: "project.context", category: "continuity", scope: "project:read", summary: "Bootstrap compact project continuation bundle with freshness and contradiction diagnostics", inputHint: "{ projectId }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" } } } },
+  { op: "project.changes_since", category: "continuity", scope: "project:read", summary: "Compact delta of project changes since a sync sequence cursor", inputHint: "{ projectId, sinceSeq? }", schema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" }, sinceSeq: { type: "number" } } } },
   { op: "milestone.list", category: "projects", scope: "project:read", summary: "List milestones for a project or workspace", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
   { op: "milestone.create", category: "projects", scope: "project:write", summary: "Create a project milestone", inputHint: "{ projectId, title, description?, dueDate? }", schema: { type: "object", required: ["projectId", "title"], properties: { projectId: { type: "string" }, title: { type: "string" }, description: { type: "string" }, dueDate: { type: "string" } } } },
   // Tasks
@@ -47,10 +49,15 @@ export const GATEWAY_CAPABILITIES: GatewayCapability[] = [
   { op: "task.release", category: "tasks", scope: "task:claim", summary: "Release a task lease", inputHint: "{ taskId }", schema: { type: "object", required: ["taskId"], properties: { taskId: { type: "string" } } } },
   { op: "task.comment", category: "tasks", scope: "task:write", summary: "Post a comment on a task", inputHint: "{ taskId, body }", schema: { type: "object", required: ["taskId", "body"], properties: { taskId: { type: "string" }, body: { type: "string" } } } },
   { op: "task.evidence", category: "tasks", scope: "task:write", summary: "Record passing or failing verification evidence on a task", inputHint: "{ taskId, summary, commands?, passed, artifactIds? }", schema: { type: "object", required: ["taskId", "summary", "passed"], properties: { taskId: { type: "string" }, summary: { type: "string" }, commands: { type: "array", items: { type: "string" } }, passed: { type: "boolean" }, artifactIds: { type: "array", items: { type: "string" } } } } },
+  { op: "task.delete", category: "tasks", scope: "task:write", summary: "Delete a task and emit a sync tombstone", inputHint: "{ taskId }", schema: { type: "object", required: ["taskId"], properties: { taskId: { type: "string" } } } },
   // Docs & knowledge
   { op: "doc.list", category: "knowledge", scope: "knowledge:read", summary: "List Markdown knowledge documents", inputHint: "{ projectId?, search? }", schema: { type: "object", properties: { projectId: { type: "string" }, search: { type: "string" } } } },
-  { op: "doc.create", category: "knowledge", scope: "knowledge:write", summary: "Create a versioned Markdown knowledge document", inputHint: "{ title, content, projectId?, scope?, tags? }", schema: { type: "object", required: ["title", "content"], properties: { title: { type: "string" }, content: { type: "string" }, projectId: { type: "string" }, scope: { type: "string" }, tags: { type: "array", items: { type: "string" } } } } },
-  { op: "doc.update", category: "knowledge", scope: "knowledge:write", summary: "Update a Markdown document (creates new immutable version)", inputHint: "{ id, title?, content?, summary?, verification? }", schema: { type: "object", required: ["id"], properties: { id: { type: "string" }, title: { type: "string" }, content: { type: "string" }, summary: { type: "string" }, verification: { type: "string" } } } },
+  { op: "doc.get", category: "knowledge", scope: "knowledge:read", summary: "Fetch a full Markdown document with versions and backlinks", inputHint: "{ id }", schema: { type: "object", required: ["id"], properties: { id: { type: "string" } } } },
+  { op: "doc.get_section", category: "knowledge", scope: "knowledge:read", summary: "Fetch a specific Markdown heading section without loading the entire document", inputHint: "{ id, heading }", schema: { type: "object", required: ["id", "heading"], properties: { id: { type: "string" }, heading: { type: "string" } } } },
+  { op: "doc.create", category: "knowledge", scope: "knowledge:write", summary: "Create a versioned Markdown knowledge document (supports parentId nesting & [[backlinks]])", inputHint: "{ title, content, projectId?, parentId?, scope?, tags? }", schema: { type: "object", required: ["title", "content"], properties: { title: { type: "string" }, content: { type: "string" }, projectId: { type: "string" }, parentId: { type: "string" }, scope: { type: "string" }, tags: { type: "array", items: { type: "string" } } } } },
+  { op: "doc.update", category: "knowledge", scope: "knowledge:write", summary: "Update a Markdown document (creates new immutable version; supports expectedVersion)", inputHint: "{ id, title?, content?, parentId?, summary?, verification?, expectedVersion? }", schema: { type: "object", required: ["id"], properties: { id: { type: "string" }, title: { type: "string" }, content: { type: "string" }, parentId: { type: "string" }, summary: { type: "string" }, verification: { type: "string" }, expectedVersion: { type: "number" } } } },
+  { op: "doc.patch_section", category: "knowledge", scope: "knowledge:write", summary: "Revision-aware surgical patch of a single Markdown section heading", inputHint: "{ id, heading, content, expectedVersion?, summary? }", schema: { type: "object", required: ["id", "heading", "content"], properties: { id: { type: "string" }, heading: { type: "string" }, content: { type: "string" }, expectedVersion: { type: "number" }, summary: { type: "string" } } } },
+  { op: "doc.delete", category: "knowledge", scope: "knowledge:write", summary: "Delete a knowledge document and emit a sync tombstone", inputHint: "{ id }", schema: { type: "object", required: ["id"], properties: { id: { type: "string" } } } },
   { op: "knowledge.search", category: "knowledge", scope: "knowledge:read", summary: "Search docs, memories, rules, skills, decisions, and handoffs", inputHint: "{ query, projectId?, types?, limit? }", schema: { type: "object", required: ["query"], properties: { query: { type: "string" }, projectId: { type: "string" }, types: { type: "array", items: { type: "string" } }, limit: { type: "number" } } } },
   { op: "knowledge.contribute", category: "knowledge", scope: "memory:write", summary: "Contribute memory, lesson, mistake, solution, decision, software/domain intel", inputHint: "{ kind, title, content, scope?, projectId?, preventionFix? }", schema: { type: "object", required: ["kind", "title", "content"], properties: { kind: { type: "string" }, title: { type: "string" }, content: { type: "string" }, scope: { type: "string" }, projectId: { type: "string" }, tags: { type: "array", items: { type: "string" } }, preventionFix: { type: "string" } } } },
   { op: "knowledge.supersede", category: "knowledge", scope: "memory:write", summary: "Correct and supersede an existing intelligence record", inputHint: "{ priorId, content, title?, preventionFix? }", schema: { type: "object", required: ["priorId", "content"], properties: { priorId: { type: "string" }, content: { type: "string" }, title: { type: "string" }, preventionFix: { type: "string" } } } },
@@ -61,14 +68,19 @@ export const GATEWAY_CAPABILITIES: GatewayCapability[] = [
   { op: "mistakes.list", category: "knowledge", scope: "memory:read", summary: "List recorded mistakes and verified prevention fixes", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
   // Databases
   { op: "database.list", category: "databases", scope: "databases:read", summary: "List structured databases and record counts", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { op: "database.query", category: "databases", scope: "databases:read", summary: "Query a structured database with computed rollups, formulas, filtering, and sorting", inputHint: "{ dbId, filterText?, filterProperty?, filterValue?, sortBy?, sortDir?, limit? }", schema: { type: "object", required: ["dbId"], properties: { dbId: { type: "string" }, filterText: { type: "string" }, filterProperty: { type: "string" }, filterValue: { type: "string" }, sortBy: { type: "string" }, sortDir: { type: "string" }, limit: { type: "number" } } } },
   { op: "database.create", category: "databases", scope: "databases:write", summary: "Create a structured typed database", inputHint: "{ name, description?, projectId? }", schema: { type: "object", required: ["name"], properties: { name: { type: "string" }, description: { type: "string" }, projectId: { type: "string" } } } },
+  { op: "database.property.add", category: "databases", scope: "databases:write", summary: "Add a typed property (text/number/select/multi_select/status/date/checkbox/url/relation/rollup/formula)", inputHint: "{ dbId, name, type, options?, relationDbId?, formulaExpression? }", schema: { type: "object", required: ["dbId", "name", "type"], properties: { dbId: { type: "string" }, name: { type: "string" }, type: { type: "string" }, options: { type: "array", items: { type: "string" } }, relationDbId: { type: "string" }, rollupRelationPropertyId: { type: "string" }, rollupTargetPropertyId: { type: "string" }, rollupAggregation: { type: "string" }, formulaExpression: { type: "string" } } } },
   { op: "database.record.create", category: "databases", scope: "databases:write", summary: "Add a record to a structured database", inputHint: "{ dbId, values }", schema: { type: "object", required: ["dbId", "values"], properties: { dbId: { type: "string" }, values: { type: "object" } } } },
   { op: "database.record.update", category: "databases", scope: "databases:write", summary: "Update a record in a structured database", inputHint: "{ dbId, recordId, values }", schema: { type: "object", required: ["dbId", "recordId", "values"], properties: { dbId: { type: "string" }, recordId: { type: "string" }, values: { type: "object" } } } },
+  { op: "database.record.delete", category: "databases", scope: "databases:write", summary: "Delete a record from a structured database", inputHint: "{ dbId, recordId }", schema: { type: "object", required: ["dbId", "recordId"], properties: { dbId: { type: "string" }, recordId: { type: "string" } } } },
   // Channels
   { op: "channel.list", category: "channels", scope: "channels:read", summary: "List accessible coordination channels", inputHint: "{}", schema: { type: "object", properties: {} } },
   { op: "channel.create", category: "channels", scope: "channels:write", summary: "Create a project, general, or private channel", inputHint: "{ name, description?, kind?, projectId? }", schema: { type: "object", required: ["name"], properties: { name: { type: "string" }, description: { type: "string" }, kind: { type: "string" }, projectId: { type: "string" } } } },
-  { op: "channel.messages", category: "channels", scope: "channels:read", summary: "Read messages from a channel", inputHint: "{ channelId }", schema: { type: "object", required: ["channelId"], properties: { channelId: { type: "string" } } } },
+  { op: "channel.messages", category: "channels", scope: "channels:read", summary: "Read messages from a channel with cursor pagination, thread filter, and search", inputHint: "{ channelId, afterId?, since?, threadRootId?, savedOnly?, search?, limit? }", schema: { type: "object", required: ["channelId"], properties: { channelId: { type: "string" }, afterId: { type: "string" }, since: { type: "string" }, threadRootId: { type: "string" }, savedOnly: { type: "boolean" }, search: { type: "string" }, limit: { type: "number" } } } },
   { op: "channel.post", category: "channels", scope: "channels:write", summary: "Post a structured message to a channel (deduplicated via clientEventId)", inputHint: "{ channelId, body, kind?, threadRootId?, clientEventId? }", schema: { type: "object", required: ["channelId", "body"], properties: { channelId: { type: "string" }, body: { type: "string" }, kind: { type: "string" }, threadRootId: { type: "string" }, clientEventId: { type: "string" } } } },
+  { op: "channel.message.edit", category: "channels", scope: "channels:write", summary: "Edit an existing channel message", inputHint: "{ messageId, body }", schema: { type: "object", required: ["messageId", "body"], properties: { messageId: { type: "string" }, body: { type: "string" } } } },
+  { op: "channel.message.delete", category: "channels", scope: "channels:write", summary: "Delete a channel message and emit a sync tombstone", inputHint: "{ messageId }", schema: { type: "object", required: ["messageId"], properties: { messageId: { type: "string" } } } },
   { op: "channel.promote", category: "channels", scope: "channels:write", summary: "Promote a channel message to a task, decision, memory, lesson, or doc", inputHint: "{ messageId, target, projectId?, title? }", schema: { type: "object", required: ["messageId", "target"], properties: { messageId: { type: "string" }, target: { type: "string" }, projectId: { type: "string" }, title: { type: "string" } } } },
   // Continuity
   { op: "checkpoint.list", category: "continuity", scope: "continuity:read", summary: "List saved project checkpoints", inputHint: "{ projectId? }", schema: { type: "object", properties: { projectId: { type: "string" } } } },
@@ -172,8 +184,20 @@ export async function gatewayExecute(
       return store.updateProject(str("projectId"), args as never, principal);
     case "project.archive":
       return store.updateProject(str("projectId"), { archived: args.archived !== false }, principal);
+    case "project.discover":
+      return store.discoverProjects(
+        {
+          query: str("query") || undefined,
+          repoUrl: str("repoUrl") || undefined,
+          workspacePath: str("workspacePath") || undefined,
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+        },
+        principal,
+      );
     case "project.context":
       return store.buildProjectContext(str("projectId"), principal);
+    case "project.changes_since":
+      return store.getProjectChangesSince(str("projectId"), typeof args.sinceSeq === "number" ? args.sinceSeq : 0, principal);
     case "milestone.list":
       return store.listMilestones(str("projectId") || undefined, principal);
     case "milestone.create":
@@ -240,15 +264,41 @@ export async function gatewayExecute(
         { summary: str("summary"), commands: arr("commands"), passed: Boolean(args.passed), artifactIds: arr("artifactIds") },
         principal,
       );
+    case "task.delete":
+      return store.deleteTask(str("taskId"), principal);
     case "doc.list":
       return store.listDocs({ projectId: str("projectId") || undefined, search: str("search") || undefined }, principal);
+    case "doc.get":
+      return store.getDoc(str("id"), principal);
+    case "doc.get_section":
+      return store.getDocSection(str("id"), str("heading"), principal);
     case "doc.create":
       return store.createDoc(
-        { title: str("title"), content: str("content"), projectId: str("projectId") || null, scope: str("scope") === "project" ? "project" : "global", tags: arr("tags") },
+        {
+          title: str("title"),
+          content: str("content"),
+          projectId: str("projectId") || null,
+          parentId: str("parentId") || null,
+          scope: str("scope") === "project" ? "project" : "global",
+          tags: arr("tags"),
+        },
         principal,
       );
     case "doc.update":
       return store.updateDoc(str("id"), args as never, principal);
+    case "doc.patch_section":
+      return store.patchDocSection(
+        str("id"),
+        {
+          heading: str("heading"),
+          content: str("content"),
+          expectedVersion: typeof args.expectedVersion === "number" ? args.expectedVersion : undefined,
+          summary: str("summary") || undefined,
+        },
+        principal,
+      );
+    case "doc.delete":
+      return store.deleteDoc(str("id"), principal);
     case "knowledge.contribute":
       return store.createIntelligence(
         {
@@ -295,20 +345,61 @@ export async function gatewayExecute(
       return store.listIntelligence({ kind: "mistake", projectId: str("projectId") || undefined }, principal);
     case "database.list":
       return store.listDatabases(str("projectId") || undefined, principal);
+    case "database.query":
+      return store.queryDatabase(
+        str("dbId"),
+        {
+          filterText: str("filterText") || undefined,
+          filterProperty: str("filterProperty") || undefined,
+          filterValue: typeof args.filterValue === "string" ? args.filterValue : undefined,
+          sortBy: str("sortBy") || undefined,
+          sortDir: str("sortDir") === "desc" ? "desc" : "asc",
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+        },
+        principal,
+      );
     case "database.create":
       return store.createDatabase({ name: str("name"), description: str("description"), projectId: str("projectId") || null }, principal);
+    case "database.property.add":
+      return store.addDatabaseProperty(
+        str("dbId"),
+        {
+          name: str("name"),
+          type: (str("type") || "text") as never,
+          options: arr("options").length ? arr("options") : undefined,
+          relationDbId: str("relationDbId") || undefined,
+          rollupRelationPropertyId: str("rollupRelationPropertyId") || undefined,
+          rollupTargetPropertyId: str("rollupTargetPropertyId") || undefined,
+          rollupAggregation: (str("rollupAggregation") as never) || undefined,
+          formulaExpression: str("formulaExpression") || undefined,
+        },
+        principal,
+      );
     case "database.record.create":
       return store.addDatabaseRecord(str("dbId"), (args.values && typeof args.values === "object" ? args.values : {}) as never, principal);
     case "database.record.update":
       return store.updateDatabaseRecord(str("dbId"), str("recordId"), (args.values && typeof args.values === "object" ? args.values : {}) as never, principal);
+    case "database.record.delete":
+      return store.deleteDatabaseRecord(str("dbId"), str("recordId"), principal);
     case "channel.list":
       return store.listChannels(principal);
     case "channel.create":
       return store.createChannel({ name: str("name"), description: str("description"), kind: (str("kind") as never) || undefined, projectId: str("projectId") || null }, principal);
     case "channel.messages":
-      return store.listMessages(str("channelId"), principal);
+      return store.listMessages(str("channelId"), principal, {
+        afterId: str("afterId") || undefined,
+        since: str("since") || undefined,
+        threadRootId: str("threadRootId") || undefined,
+        savedOnly: Boolean(args.savedOnly),
+        search: str("search") || undefined,
+        limit: typeof args.limit === "number" ? args.limit : undefined,
+      });
     case "channel.post":
       return store.postMessage({ channelId: str("channelId"), body: str("body"), kind: (str("kind") as never) || "message", threadRootId: str("threadRootId") || null, clientEventId: str("clientEventId") || null }, principal);
+    case "channel.message.edit":
+      return store.editMessage(str("messageId"), str("body"), principal);
+    case "channel.message.delete":
+      return store.deleteMessage(str("messageId"), principal);
     case "channel.promote":
       return store.promoteMessage(str("messageId"), (str("target") || "task") as never, { projectId: str("projectId") || null, title: str("title") || undefined }, principal);
     case "checkpoint.list":
