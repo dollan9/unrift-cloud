@@ -1,7 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySession } from "@/lib/auth/session";
 
-const PUBLIC_PATHS = new Set(["/login", "/api/auth/login"]);
+const PUBLIC_PATHS = new Set([
+  "/login",
+  "/signup",
+  "/api/auth/login",
+  "/api/auth/signup",
+  "/api/auth/signup/verify",
+]);
 
 function isPublic(pathname: string): boolean {
   return PUBLIC_PATHS.has(pathname);
@@ -14,7 +20,7 @@ export async function middleware(request: NextRequest) {
   const session =
     secret && token ? await verifySession(secret, token) : null;
 
-  if (pathname === "/login") {
+  if (pathname === "/login" || pathname === "/signup") {
     if (session) return NextResponse.redirect(new URL("/", request.url));
     return NextResponse.next();
   }

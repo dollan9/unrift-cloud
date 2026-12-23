@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { LogoMark, Wordmark } from "@/components/shell/Logo";
 import { safeNextPath } from "@/lib/auth/http";
@@ -45,6 +46,12 @@ export default async function LoginPage({
             <h2>Sign in</h2>
           </div>
           <LoginForm next={next} />
+          <div style={{ marginTop: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <span className="hint" style={{ fontSize: 12 }}>Need to connect an authenticator?</span>
+            <Link href="/signup" className="btn btn-secondary btn-sm">
+              Sign up
+            </Link>
+          </div>
         </div>
       </section>
     </main>
