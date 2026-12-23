@@ -70,9 +70,7 @@ export async function login(page: import("@playwright/test").Page) {
   await page.waitForLoadState("networkidle");
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await waitForFreshStep(credentials.totpSecret);
-    await page.getByLabel("Password").fill(credentials.password);
     await page.getByLabel("Authentication code").fill(totp(credentials.totpSecret).code);
-    await page.getByRole("button", { name: "Sign in" }).click();
     try {
       await page.waitForURL((url) => url.pathname === "/", { timeout: 8_000 });
       return;

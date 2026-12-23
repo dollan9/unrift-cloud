@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthConfig } from "@/lib/auth/config";
 import { isSameOrigin, requestIp } from "@/lib/auth/http";
-import { verifyPassword } from "@/lib/auth/password";
 import {
   acceptTotpStep,
   consumeRateLimit,
@@ -50,35 +49,32 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: { password?: unknown; code?: unknown };
+  let body: { code?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
 
-  const password = typeof body.password === "string" ? body.password : "";
   const code = typeof body.code === "string" ? body.code : "";
-  if (!password || !code) {
+  if (!code) {
     await sleep(250);
     return NextResponse.json(
-      { error: "Enter your password and authentication code." },
+      { error: "Enter the 6-digit authentication code." },
       { status: 400 },
     );
   }
 
-  const passwordOk = verifyPassword(password, config.passwordHash);
   const totp = verifyTotp(config.totpSecret, code);
   const stepOk =
-    passwordOk &&
     totp.valid &&
     totp.step !== null &&
     acceptTotpStep("owner", totp.step);
 
-  if (!passwordOk || !stepOk) {
+  if (!stepOk) {
     await sleep(350 + Math.floor(Math.random() * 150));
     return NextResponse.json(
-      { error: "Invalid password or authentication code." },
+      { error: "Invalid authentication code." },
       { status: 401 },
     );
   }

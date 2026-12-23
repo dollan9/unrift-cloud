@@ -585,12 +585,14 @@ function AccountSection({
   session,
   timezone,
   theme,
+  totpSetup,
   onThemeChange,
 }: {
   account: { name: string; email: string };
   session: { sid: string; iat: number; exp: number };
   timezone: string;
   theme: ThemePreference;
+  totpSetup: { qrDataUrl: string; secret: string } | null;
   onThemeChange: (theme: ThemePreference) => void;
 }) {
   const notify = useToast();
@@ -690,11 +692,11 @@ function AccountSection({
         <div className="details-body">
           <div className="kv">
             <div className="kv-row">
-              <span className="kv-key">Two-factor</span>
+              <span className="kv-key">Sign-in</span>
               <span className="kv-value">
                 <span className="status-line">
                   <span className="dot dot-success" />
-                  TOTP enabled
+                  Authenticator app (6-digit TOTP)
                 </span>
               </span>
             </div>
@@ -715,6 +717,42 @@ function AccountSection({
           </div>
         </div>
       </details>
+
+      {totpSetup ? (
+        <details className="details">
+          <summary>Authenticator app</summary>
+          <div className="details-body">
+            <p className="meta" style={{ marginBottom: 12 }}>
+              Scan this QR code in your authenticator app to add or restore your 6-digit login code.
+            </p>
+            <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+              <img
+                src={totpSetup.qrDataUrl}
+                alt="Unrift Cloud authenticator QR code"
+                width={160}
+                height={160}
+                style={{ borderRadius: 8, background: "#fff", padding: 6 }}
+              />
+              <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+                <div className="kv-key" style={{ marginBottom: 6 }}>
+                  Setup key
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <code className="mono" style={{ fontSize: 12, wordBreak: "break-all" }}>
+                    {totpSetup.secret}
+                  </code>
+                  <CopyButton
+                    value={totpSetup.secret}
+                    label="setup key"
+                    size={13}
+                    title="Copy setup key"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+      ) : null}
     </section>
   );
 }
@@ -729,6 +767,7 @@ export function SettingsView({
   devices: initialDevices,
   hidrive,
   hidriveNotice,
+  totpSetup,
 }: {
   health: AdapterHealth;
   account: { name: string; email: string };
@@ -739,6 +778,7 @@ export function SettingsView({
   devices: Device[];
   hidrive: HiDriveStatus;
   hidriveNotice: HiDriveNotice | null;
+  totpSetup: { qrDataUrl: string; secret: string } | null;
 }) {
   const notify = useToast();
   const [health, setHealth] = useState(initialHealth);
@@ -954,6 +994,7 @@ export function SettingsView({
         session={session}
         timezone={timezone}
         theme={theme}
+        totpSetup={totpSetup}
         onThemeChange={setTheme}
       />
     </div>

@@ -1,7 +1,7 @@
 import { isValidTotpSecret } from "./totp";
 
 export interface AuthConfig {
-  passwordHash: string;
+  passwordHash?: string;
   totpSecret: string;
   sessionSecret: string;
   accountName: string;
@@ -16,12 +16,12 @@ export function getAuthConfig(): AuthConfig | null {
   const passwordHash = process.env.AUTH_PASSWORD_HASH?.trim();
   const totpSecret = process.env.AUTH_TOTP_SECRET?.trim();
   const sessionSecret = process.env.SESSION_SECRET?.trim();
-  if (!passwordHash || !totpSecret || !sessionSecret) return null;
-  if (!passwordHash.startsWith("scrypt$")) return null;
+  if (!totpSecret || !sessionSecret) return null;
+  if (passwordHash && !passwordHash.startsWith("scrypt$")) return null;
   if (!isValidTotpSecret(totpSecret)) return null;
   if (sessionSecret.length < 32) return null;
   return {
-    passwordHash,
+    ...(passwordHash ? { passwordHash } : {}),
     totpSecret,
     sessionSecret,
     accountName: process.env.AUTH_ACCOUNT_NAME?.trim() || "Owner",

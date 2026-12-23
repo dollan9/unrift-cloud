@@ -17,14 +17,12 @@ test.describe("unauthenticated access", () => {
     await expect(page).toHaveURL(/\/login\?next=%2Fsettings/);
   });
 
-  test("rejects a wrong password without revealing which factor failed", async ({ page }) => {
+  test("rejects an invalid authentication code", async ({ page }) => {
     await page.goto("/login");
-    await page.getByLabel("Password").fill("definitely-the-wrong-password");
     await page.getByLabel("Authentication code").fill("000000");
-    await page.getByRole("button", { name: "Sign in" }).click();
     const error = page.locator(".form-error");
     await expect(error).toBeVisible();
-    await expect(error).toContainText("Invalid password or authentication code");
+    await expect(error).toContainText("Invalid authentication code");
     await expect(page).toHaveURL(/\/login/);
   });
 });

@@ -1,10 +1,12 @@
 import { cookies } from "next/headers";
+import QRCode from "qrcode";
 import { SettingsView } from "@/components/settings/SettingsView";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getAdapter } from "@/lib/adapter";
 import type { AdapterHealth, BackupPolicy, Device } from "@/lib/adapter/types";
 import { appTimezone, getAuthConfig } from "@/lib/auth/config";
 import { getCurrentSession } from "@/lib/auth/current";
+import { totpUri } from "@/lib/auth/totp";
 import { HIDRIVE_STATE_COOKIE, HIDRIVE_TOKEN_COOKIE } from "@/lib/hidrive/config";
 import { getHiDriveStatus, parseHiDriveNotice } from "@/lib/hidrive/status";
 import { THEME_COOKIE, normalizeTheme } from "@/lib/theme";
@@ -68,6 +70,16 @@ export default async function SettingsPage({
     };
   }
 
+  const totpSetup = config
+    ? {
+        qrDataUrl: await QRCode.toDataURL(
+          totpUri(config.totpSecret, config.accountEmail),
+          { width: 192, margin: 1 },
+        ),
+        secret: config.totpSecret,
+      }
+    : null;
+
   return (
     <>
       <PageHeader title="Settings" />
@@ -89,6 +101,7 @@ export default async function SettingsPage({
           devices={devices}
           hidrive={hidrive}
           hidriveNotice={parseHiDriveNotice(params.hidrive)}
+          totpSetup={totpSetup}
         />
       </div>
     </>
