@@ -1,4 +1,4 @@
-import {afterAll,describe,expect,it,vi} from "vitest";
+import {afterAll,beforeAll,describe,expect,it,vi} from "vitest";
 import {createHmac} from "node:crypto";
 import {mkdtemp,readFile,writeFile,rm} from "node:fs/promises";
 import {join,basename} from "node:path";
@@ -25,6 +25,13 @@ const grant={accessToken:"fixture-access",refreshToken:"fixture-refresh",alias:"
 const req=(action:string,origin=base)=>new Request(base+"/api/hidrive/knowledge-archive",{method:"POST",headers:{host:"unrift-test.invalid",origin,"content-type":"application/json"},body:JSON.stringify({action})});
 const signed=(t=String(Math.floor(Date.now()/1000)),secret="fixture-tick")=>new Request(base+"/api/internal/knowledge-archive",{method:"POST",headers:{"x-unrift-archive-time":t,"x-unrift-archive-signature":createHmac("sha256",secret).update("unrift.archive.tick.v1\n"+t).digest("hex")}});
 suite("private, first-party HiDrive archive HTTP flow (isolated PG + synthetic provider)",()=>{
+ beforeAll(async()=>{
+   // This suite deliberately seeds malformed synthetic private/legacy records: never contaminate the other suites' canonical fixture database.
+   const url=new URL(process.env.DATABASE_URL!);
+   const admin=new Pool({connectionString:url.href});
+   try{await admin.query("CREATE DATABASE unrift_knowledge_archive_fixture");}finally{await admin.end();}
+   url.pathname="/unrift_knowledge_archive_fixture";vi.stubEnv("DATABASE_URL",url.href);
+ });
  afterAll(async()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();await closePgPoolForTests();});
  it("authenticates, retries identical immutable objects, filters protected data, paginates, verifies, replays and disables",async()=>{
   vi.stubEnv("HIDRIVE_TOKEN_KEY","fixture encryption only never production");vi.stubEnv("UNRIFT_API_TOKEN","fixture-tick");vi.stubEnv("VERCEL","1");vi.stubEnv("HIDRIVE_TOKEN_STORE","cookie");
@@ -73,7 +80,8 @@ suite("private, first-party HiDrive archive HTTP flow (isolated PG + synthetic p
   let status=await (await GET()).json();expect(status.baselineVerified).toBe(true);expect(status.caughtUp).toBe(true);expect(status.verified).toBe(status.queued);
   expect(status.verifiedRecords).toBeGreaterThanOrEqual(74);expect(status.withheld).toBeGreaterThanOrEqual(4);
   const all=[...remote.values()].join("");expect(all).not.toMatch(/SENTINEL|uc_abcdefgh|fixture-refresh/);
-  await put("document","za-doc","za-shared",{content:"Version two"},2);
+  const revision="Version two 🌌"+"\0".repeat(1025)+" \ud800 \udfff";
+  await put("document","za-doc","za-shared",{content:revision},2);
   await put("task","za-task","za-shared",{},2,true);
   await put("document","za-flash","za-shared",{content:"SENTINEL_REVOKED_BEFORE_TICK"});
   await put("document","za-flash","za-shared",{localOnly:true,content:"SENTINEL_REVOKED_BEFORE_TICK"},2);
@@ -90,7 +98,7 @@ suite("private, first-party HiDrive archive HTTP flow (isolated PG + synthetic p
    const out=join(tmp,"recovered.json"),args=["scripts/restore-knowledge-archive.mjs",tmp,out,String(status.verified),status.verifiedHash];
    const restored=spawnSync(process.execPath,args,{encoding:"utf8"});expect(restored.status,restored.stderr).toBe(0);
    const parsed=JSON.parse(await readFile(out,"utf8"));expect(parsed.records.filter((r:{id:string})=>r.id.startsWith("za-mem-"))).toHaveLength(70);
-   expect(parsed.records.find((r:{id:string})=>r.id==="za-doc").data.content).toBe("Version two");expect(parsed.records.find((r:{id:string})=>r.id==="za-task")).toBeUndefined();
+   expect(parsed.records.find((r:{id:string})=>r.id==="za-doc").data.content).toBe(revision);expect(parsed.records.find((r:{id:string})=>r.id==="za-task")).toBeUndefined();
    expect(JSON.stringify(parsed)).toContain("Shared spec");expect(JSON.stringify(parsed)).not.toMatch(/SENTINEL|uc_abcdefgh/);expect(spawnSync(process.execPath,args).status).not.toBe(0);
    await pgQuery("CREATE DATABASE unrift_archive_restore_fixture");
    const local=new URL(process.env.DATABASE_URL!);local.pathname="/unrift_archive_restore_fixture";
@@ -100,8 +108,8 @@ suite("private, first-party HiDrive archive HTTP flow (isolated PG + synthetic p
    try{
     const project=await target.query("SELECT payload FROM workspace_entities WHERE entity_type='project' AND entity_id='za-shared'");
     expect(project.rows[0].payload.specifications).toBe("Shared spec");expect(project.rows[0].payload.repoRefs).toEqual([]);
-    const shared=await target.query("SELECT payload FROM workspace_entities WHERE entity_type='document' AND entity_id='za-doc'");
-    expect(shared.rows[0].payload.content).toBe("Version two");
+    const shared=await target.query("SELECT COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities WHERE entity_type='document' AND entity_id='za-doc'");
+    expect(shared.rows[0].payload.content).toBe(revision);
     expect((await target.query("SELECT count(*)::int AS n FROM workspace_entities WHERE entity_id LIKE 'za-mem-%'")).rows[0].n).toBe(70);
    }finally{await target.end();}
    expect(spawnSync(process.execPath,stagingArgs,{env,timeout:20000}).status).not.toBe(0);

@@ -2689,7 +2689,7 @@ export class WorkspaceStore {
       return pgTransaction(async (client) => {
         if (input.clientEventId) {
           const dupRes = await client.query<{ payload: ChannelMessage }>(
-            `SELECT payload FROM workspace_entities
+            `SELECT COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities
              WHERE workspace_id = $1 AND entity_type = 'message' AND deleted = FALSE
                AND payload->>'channelId' = $2 AND payload->>'clientEventId' = $3
              LIMIT 1`,
@@ -3904,12 +3904,12 @@ export class WorkspaceStore {
         const kinds: Record<string,keyof WorkspaceStateData> = {project:"projects",milestone:"milestones",task:"tasks",document:"docs",database:"databases",channel:"channels",message:"messages",checkpoint:"checkpoints",handoff:"handoffs",assistant:"assistants",approval:"approvals",automation:"automations",artifact:"artifacts"};
         for (const kind of INTELLIGENCE_ENTITY_TYPES) kinds[kind]="intelligence";
         const allowed=[...Object.keys(kinds),"graph_node","graph_edge","project_link","relationship","action"];
-        const entities=await client.query("SELECT entity_type,payload FROM workspace_entities WHERE workspace_id=$1 AND NOT deleted AND entity_type=ANY($2::text[]) ORDER BY entity_type,entity_id",[ws, Object.keys(kinds)]);
+        const entities=await client.query("SELECT entity_type,COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities WHERE workspace_id=$1 AND NOT deleted AND entity_type=ANY($2::text[]) ORDER BY entity_type,entity_id",[ws, Object.keys(kinds)]);
         for(const key of new Set(Object.values(kinds))) (snapshot[key] as unknown[]).length=0;
         for(const row of entities.rows) (snapshot[kinds[row.entity_type]!] as unknown[]).push(row.payload);
         snapshot.syncSeq=Number(meta.sync_seq); snapshot.taskCounters=meta.task_counters; snapshot.savedSearches=meta.saved_searches; snapshot.updatedAt=meta.updated_at.toISOString();
         // Graph semantics travel in the same journal as tasks and projects, never in a UI layout blob.
-        snapshot.syncChanges=(await client.query("SELECT * FROM sync_changes WHERE workspace_id=$1 AND entity_type=ANY($2::text[]) ORDER BY seq",[ws,allowed])).rows.map(r=>({
+        snapshot.syncChanges=(await client.query("SELECT seq,entity_type,entity_id,project_id,op,version,device_id,client_mutation_id,created_at,COALESCE(payload_exact,payload::json) AS payload FROM sync_changes WHERE workspace_id=$1 AND entity_type=ANY($2::text[]) ORDER BY seq",[ws,allowed])).rows.map(r=>({
           seq:Number(r.seq),entityType:r.entity_type,entityId:r.entity_id,projectId:r.project_id,op:r.op,version:r.version,
           deviceId:r.device_id,clientMutationId:r.client_mutation_id ?? undefined,payload:r.payload,at:r.created_at.toISOString()
         }));

@@ -67,6 +67,37 @@ async function onboard(platformId: string, name: string) {
 }
 
 suite("UNRIFT cross-provider canonical project workflow (isolated PostgreSQL)", () => {
+  it("round-trips an unchanged 200-change Desktop batch including 1025 NULs, lone surrogates and unsafe nested keys without corrupting indexed data",async()=>{
+    const store=new WorkspaceStore({mode:"postgres",filePath:null});
+    resetWorkspaceStoreForTests(store);
+    const conns=new ConnectionsStore({mode:"postgres",filePath:null});
+    resetConnectionsStoreForTests(conns);
+    const grant=(await conns.createConnection({name:"Unicode desktop",category:"desktop",hostId:"unrift-desktop",method:"oauth",profile:"full_workspace"})).accessToken;
+    const project=await rest<Project>(grant,"project.create",{name:"Unicode fixture"});
+    const projectId=project.id,id="unicode-doc-"+randomBytes(4).toString("hex");
+    const text="Å漢🌌 prefix "+"\0".repeat(1025)+" \ud800 lone-high \udfff lone-low tail";
+    const oddKey="odd\0\ud800",indexKey="__unrift_index_key_"+Buffer.from(JSON.stringify(oddKey)).toString("base64url");
+    const nested={ [oddKey]:["🛠️",{"\0":"\udfff"}], [indexKey]:"separate","literal\\u0000":"literal\\u0000" };
+    const changes=Array.from({length:200},(_,i)=>({entityType:"document",entityId:id+i,projectId,op:"upsert",baseVersion:0,clientMutationId:id+"mut"+i,payload:{title:"Unicode doc "+i,content:i===104?text:"Visible astral 🌌",versions:[{version:1,content:"Synthetic revision",summary:"",nested:i===104?nested:{}}]}}));
+    const safeText=JSON.stringify({deviceId:"unicode-fixture",changes});
+    const post=()=>push(new Request(base+"/api/cloud-sync",{method:"POST",headers:{authorization:"Bearer "+grant,"Content-Type":"application/json"},body:safeText}));
+    const before=(await pgQuery("SELECT sync_seq FROM workspaces WHERE id='ws_default'")).rows[0].sync_seq;
+    const r=await post();const applied=await r.json();expect(r.status,applied.error).toBe(200);expect(applied.accepted).toBe(200);
+    const again=await (await post()).json();expect(again.accepted).toBe(0);expect(again.skippedDuplicate).toBe(200);expect(again.currentSeq).toBe(applied.currentSeq);
+    const docid=id+104;
+    const p=await pull(new Request(base+"/api/cloud-sync?since="+before+"&limit=250",{headers:{authorization:"Bearer "+grant}}));
+    const sync=(await p.json()).sync;const item=sync.changes.find((row:{entityId:string})=>row.entityId===docid);
+    expect(item.payload.content).toBe(text);expect(item.payload.versions[0].nested).toEqual(nested);
+    const d=await rest<KnowledgeDoc>(grant,"doc.get",{id:docid});expect(d.content).toBe(text);
+    expect((await pgQuery("SELECT count(*)::int AS n FROM workspace_entities WHERE project_id=$1 AND payload_exact IS NOT NULL",[projectId])).rows[0].n).toBe(1);
+    const correct=await push(request("/api/cloud-sync",{changes:[{entityType:"document",entityId:docid,projectId,baseVersion:1,clientMutationId:id+"rev",payload:{title:"Fresh title",content:text+" revised"}}]},grant));expect((await correct.json()).accepted).toBe(1);
+    const stale=await push(request("/api/cloud-sync",{changes:[{entityType:"document",entityId:docid,projectId,baseVersion:1,clientMutationId:id+"stale",payload:{content:text+" stale"}}]},grant));const conflicts=await stale.json();expect(conflicts.conflicts).toHaveLength(1);
+    const cp=(await pgQuery("SELECT client_payload_exact,server_payload_exact FROM sync_conflicts WHERE id=$1",[conflicts.conflicts[0].id])).rows[0];
+    expect(cp.client_payload_exact.content).toBe(text+" stale");expect(cp.server_payload_exact.content).toBe(text+" revised");
+    const snap=await store.exportSnapshot();expect(snap.data.docs.find(x=>x.id===docid)?.content).toBe(text+" revised");
+    const cloud=await rest<KnowledgeDoc>(grant,"doc.create",{projectId,scope:"project",title:"Cloud\0title",content:text});expect((await rest<KnowledgeDoc>(grant,"doc.get",{id:cloud.id})).content).toBe(text);
+    const refused=await push(request("/api/cloud-sync",{changes:[{entityType:"document",entityId:"bad\0identifier",projectId,payload:{content:"not stored"}}]},grant));expect(refused.status).toBe(400);
+  });
   afterAll(async ()=> {
     resetConnectionsStoreForTests();
     resetWorkspaceStoreForTests();

@@ -56,7 +56,7 @@ async function plan(lease:string){
       if(old && r.version<old.version)return;
       const projected=share(r);
       if(r.kind!=="project" && r.project){
-        const parent=(await tx.query("SELECT entity_type AS kind,entity_id AS id,project_id AS project,version,deleted,payload FROM workspace_entities WHERE workspace_id=$1 AND entity_type='project' AND entity_id=$2",[WS,r.project])).rows[0];
+        const parent=(await tx.query("SELECT entity_type AS kind,entity_id AS id,project_id AS project,version,deleted,COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities WHERE workspace_id=$1 AND entity_type='project' AND entity_id=$2",[WS,r.project])).rows[0];
         if(!parent||!share(parent as Source).record){projected.record=undefined;projected.withheld=true;}
       }
       if(projected.withheld)held++;
@@ -78,7 +78,7 @@ async function plan(lease:string){
     }
     const order=["project",...KINDS.filter(x=>x!=="project")];
     let position=s.baseline_kind,after=s.baseline_after as string,done=!baseline;
-    const canonical="SELECT entity_type AS kind,entity_id AS id,project_id AS project,version,deleted,payload FROM workspace_entities";
+    const canonical="SELECT entity_type AS kind,entity_id AS id,project_id AS project,version,deleted,COALESCE(payload_exact,payload::json) AS payload FROM workspace_entities";
     if(baseline){
       seq=s.baseline_start===null?Number((await tx.query("SELECT sync_seq FROM workspaces WHERE id=$1",[WS])).rows[0]!.sync_seq):Number(s.baseline_start);
       // Persist bounded keyset scan progress. Concurrent entity changes after baseline_start are reconciled on the delta feed.
@@ -115,8 +115,8 @@ async function plan(lease:string){
 async function unsafeQueued(body:string){
   const entries=(JSON.parse(body) as Segment).records.filter(r=>r.op==="upsert");
   if(!entries.length)return new Set<string>();
-  const q=await pgQuery(`SELECT k.kind,k.id,e.project_id AS project,e.version,e.deleted,e.payload,
-    p.entity_id AS parent_id,p.project_id AS parent_project,p.version AS parent_version,p.deleted AS parent_deleted,p.payload AS parent_payload
+  const q=await pgQuery(`SELECT k.kind,k.id,e.project_id AS project,e.version,e.deleted,COALESCE(e.payload_exact,e.payload::json) AS payload,
+    p.entity_id AS parent_id,p.project_id AS parent_project,p.version AS parent_version,p.deleted AS parent_deleted,COALESCE(p.payload_exact,p.payload::json) AS parent_payload
     FROM jsonb_to_recordset($2::jsonb) AS k(kind text,id text)
     LEFT JOIN workspace_entities e ON e.workspace_id=$1 AND e.entity_type=k.kind AND e.entity_id=k.id
     LEFT JOIN workspace_entities p ON k.kind<>'project' AND p.workspace_id=$1 AND p.entity_type='project' AND p.entity_id=e.project_id`,[WS,JSON.stringify(entries.map(({kind,id})=>({kind,id})))]);

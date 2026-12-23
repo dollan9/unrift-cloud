@@ -8,7 +8,7 @@ cleanup(){ docker rm -f "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 password="$(python3 -c 'import secrets;print(secrets.token_hex(18))')"
 docker run --rm -d --name "$container" --cpus=1 --memory=256m -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=unrift_recovery_test postgres:17-alpine >/dev/null
-for i in $(seq 1 30); do if docker exec "$container" pg_isready -U postgres -d unrift_recovery_test >/dev/null 2>&1; then break; fi; sleep 1; done
+for i in $(seq 1 30); do if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d unrift_recovery_test >/dev/null 2>&1; then break; fi; sleep 1; done
 port="$(docker port "$container" 5432/tcp | sed -n 's/^127\.0\.0\.1://p')"
 test -n "$port"
 if [ "$#" -eq 0 ]; then

@@ -1,3 +1,4 @@
+import {pgPayload,pgIndexText,requirePgIdentifier} from "./pg-unicode";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pgQuery, pgWorkspaceTransaction as pgTransaction } from "./pg";
@@ -87,13 +88,15 @@ export async function pgCommitEntityTx(
   const searchText = input.op === "delete" ? "" : extractSearchText(canonicalType, input.payload);
   const deviceId = input.deviceId ?? "cloud";
   const at = new Date().toISOString();
+  for(const [key,val] of Object.entries({workspaceId:wsId,entityType:canonicalType,entityId:input.entityId,projectId:input.projectId,deviceId,clientMutationId:input.clientMutationId}))requirePgIdentifier(val,key);
+  const stored=pgPayload(input.payload);
 
   await client.query(
     `INSERT INTO workspace_entities (
        workspace_id, entity_type, entity_id, project_id, version, deleted, deleted_at,
-       origin_device_id, content_hash, payload, search_text, created_at, updated_at
+       origin_device_id, content_hash, payload, search_text, created_at, updated_at, payload_exact
      )
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,NOW(),NOW())
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,NOW(),NOW(),$12::json)
      ON CONFLICT (workspace_id, entity_type, entity_id)
      DO UPDATE SET
        project_id = COALESCE(EXCLUDED.project_id, workspace_entities.project_id),
@@ -102,7 +105,7 @@ export async function pgCommitEntityTx(
        deleted_at = EXCLUDED.deleted_at,
        origin_device_id = EXCLUDED.origin_device_id,
        content_hash = EXCLUDED.content_hash,
-       payload = EXCLUDED.payload,
+       payload = EXCLUDED.payload, payload_exact = EXCLUDED.payload_exact,
        search_text = EXCLUDED.search_text,
        updated_at = NOW()`,
     [
@@ -115,17 +118,17 @@ export async function pgCommitEntityTx(
       input.op === "delete" ? at : null,
       deviceId,
       contentHash,
-      JSON.stringify(input.payload),
-      searchText,
+      stored.indexed,
+      pgIndexText(searchText),stored.exact,
     ],
   );
 
   const changeRes = await client.query<{ seq: string }>(
     `INSERT INTO sync_changes (
        workspace_id, entity_type, entity_id, project_id, op, version, device_id,
-       client_mutation_id, content_hash, payload, created_at
+       client_mutation_id, content_hash, payload, created_at, payload_exact
      )
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,NOW())
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,NOW(),$11::json)
      RETURNING seq`,
     [
       wsId,
@@ -137,7 +140,7 @@ export async function pgCommitEntityTx(
       deviceId,
       input.clientMutationId ?? null,
       contentHash,
-      JSON.stringify(input.payload),
+      stored.indexed,stored.exact,
     ],
   );
   const seq = Number(changeRes.rows[0]?.seq ?? 0);
@@ -209,13 +212,13 @@ export async function pgRecordAuditTx(
       input.workspaceId ?? DEFAULT_WORKSPACE_ID,
       input.correlationId ?? randomUUID(),
       input.principal.id,
-      input.principal.name,
+      pgIndexText(input.principal.name),
       input.action,
       input.resourceType,
       input.resourceId,
       input.projectId,
       input.outcome,
-      redactSecrets(input.detail).slice(0, 600),
+      pgIndexText(redactSecrets(input.detail).slice(0, 600)),
     ],
   );
 }
@@ -241,13 +244,13 @@ export async function pgRecordAuditStandalone(input: {
       input.workspaceId ?? DEFAULT_WORKSPACE_ID,
       randomUUID(),
       input.principal.id,
-      input.principal.name,
+      pgIndexText(input.principal.name),
       input.action,
       input.resourceType,
       input.resourceId,
       input.projectId,
       input.outcome,
-      redactSecrets(input.detail).slice(0, 600),
+      pgIndexText(redactSecrets(input.detail).slice(0, 600)),
     ],
   );
 }
@@ -278,7 +281,7 @@ export async function pgGetEntityById<T = Record<string, unknown>>(
 ): Promise<PgEntityRow<T> | null> {
   const wsId = opts.workspaceId ?? DEFAULT_WORKSPACE_ID;
   const canonicalType = canonicalEntityType(entityType);
-  const sql = `SELECT entity_type, entity_id, project_id, version, deleted, origin_device_id, content_hash, payload, created_at, updated_at
+  const sql = `SELECT entity_type, entity_id, project_id, version, deleted, origin_device_id, content_hash, COALESCE(payload_exact,payload::json) AS payload, created_at, updated_at
      FROM workspace_entities
      WHERE workspace_id = $1 AND entity_type = $2 AND entity_id = $3
      ${opts.includeDeleted ? "" : "AND deleted = FALSE"}
@@ -312,7 +315,7 @@ export async function pgListEntitiesByTypes<T = Record<string, unknown>>(input: 
     }
   }
   params.push(limit);
-  const sql = `SELECT entity_type, entity_id, project_id, version, deleted, origin_device_id, content_hash, payload, created_at, updated_at
+  const sql = `SELECT entity_type, entity_id, project_id, version, deleted, origin_device_id, content_hash, COALESCE(payload_exact,payload::json) AS payload, created_at, updated_at
      FROM workspace_entities
      WHERE ${where}
      ORDER BY updated_at DESC
@@ -337,7 +340,7 @@ export async function pgSearchEntities(
     limit?: number;
   } = {},
 ): Promise<GlobalSearchResult[]> {
-  const q = query.trim();
+  const q = pgIndexText(query).trim();
   if (!q) return [];
   const wsId = opts.workspaceId ?? DEFAULT_WORKSPACE_ID;
   const limit = Math.min(100, Math.max(1, opts.limit ?? 30));
@@ -375,7 +378,7 @@ export async function pgSearchEntities(
       updated_at: Date;
       rank: number;
     }>(
-      `SELECT entity_type, entity_id, project_id, payload, updated_at,
+      `SELECT entity_type, entity_id, project_id, COALESCE(payload_exact,payload::json) AS payload, updated_at,
               (
                 ts_rank(to_tsvector('simple', search_text), plainto_tsquery('simple', $2)) * 100
                 + CASE WHEN lower(coalesce(payload->>'title', payload->>'name', '')) = lower($2) THEN 100
@@ -527,7 +530,7 @@ export async function pgResolveConflict(
       resolution: SyncConflict["resolution"];
       created_at: Date;
     }>(
-      `SELECT * FROM sync_conflicts WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+      `SELECT *,COALESCE(client_payload_exact,client_payload::json) AS client_payload,COALESCE(server_payload_exact,server_payload::json) AS server_payload FROM sync_conflicts WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
       [workspaceId, id],
     );
     const row = res.rows[0];
@@ -735,6 +738,7 @@ export async function pgPushSyncChanges(input: {
           ? raw.clientMutationId.trim().slice(0, 160)
           : null;
 
+      for(const [key,val] of Object.entries({entityType,entityId,projectId,deviceId,clientMutationId,contentHash}))requirePgIdentifier(val,key);
       // Idempotency guard via client_mutation_id
       if (clientMutationId) {
         const dup = await client.query<{ seq: string }>(
@@ -756,7 +760,7 @@ export async function pgPushSyncChanges(input: {
         payload: Record<string, unknown>;
         deleted: boolean;
       }>(
-        `SELECT version, content_hash, payload, deleted
+        `SELECT version, content_hash, COALESCE(payload_exact,payload::json) AS payload, deleted
          FROM workspace_entities
          WHERE workspace_id = $1 AND entity_type = $2 AND entity_id = $3
          FOR UPDATE`,
@@ -772,12 +776,13 @@ export async function pgPushSyncChanges(input: {
         }
         // Real conflict when client edited an older version
         if (baseVersion !== existing.version) {
+          const local=pgPayload(payload), remote=pgPayload(existing.payload);
           const conflictId = makeId("cnf");
           const at = new Date().toISOString();
           await client.query(
             `INSERT INTO sync_conflicts
-             (id, workspace_id, entity_type, entity_id, device_id, base_version, server_version, client_payload, server_payload, resolved, created_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,FALSE,$10)`,
+             (id, workspace_id, entity_type, entity_id, device_id, base_version, server_version, client_payload, server_payload, resolved, created_at, client_payload_exact, server_payload_exact)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,FALSE,$10,$11::json,$12::json)`,
             [
               conflictId,
               wsId,
@@ -786,9 +791,7 @@ export async function pgPushSyncChanges(input: {
               deviceId,
               baseVersion,
               existing.version,
-              JSON.stringify(payload),
-              JSON.stringify(existing.payload),
-              at,
+              local.indexed,remote.indexed,at,local.exact,remote.exact,
             ],
           );
           conflicts.push({
@@ -832,11 +835,12 @@ export async function pgPushSyncChanges(input: {
       }
       const nextVersion = existing ? existing.version + 1 : 1;
       const versionedPayload = op === "delete" ? payload : { ...payload, version: nextVersion };
+      const stored=pgPayload(versionedPayload);
 
       await client.query(
         `INSERT INTO workspace_entities
-         (workspace_id, entity_type, entity_id, project_id, version, deleted, deleted_at, origin_device_id, content_hash, payload, search_text, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,NOW(),NOW())
+         (workspace_id, entity_type, entity_id, project_id, version, deleted, deleted_at, origin_device_id, content_hash, payload, search_text, created_at, updated_at, payload_exact)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,NOW(),NOW(),$12::json)
          ON CONFLICT (workspace_id, entity_type, entity_id)
          DO UPDATE SET
            project_id = COALESCE(EXCLUDED.project_id, workspace_entities.project_id),
@@ -845,7 +849,7 @@ export async function pgPushSyncChanges(input: {
            deleted_at = EXCLUDED.deleted_at,
            origin_device_id = EXCLUDED.origin_device_id,
            content_hash = EXCLUDED.content_hash,
-           payload = EXCLUDED.payload,
+           payload = EXCLUDED.payload, payload_exact = EXCLUDED.payload_exact,
            search_text = EXCLUDED.search_text,
            updated_at = NOW()`,
         [
@@ -858,15 +862,15 @@ export async function pgPushSyncChanges(input: {
           op === "delete" ? new Date().toISOString() : null,
           deviceId,
           contentHash,
-          JSON.stringify(versionedPayload),
-          op === "delete" ? "" : extractSearchText(entityType,payload),
+          stored.indexed,
+          op === "delete" ? "" : pgIndexText(extractSearchText(entityType,payload)),stored.exact,
         ],
       );
 
       await client.query(
         `INSERT INTO sync_changes
-         (workspace_id, entity_type, entity_id, project_id, op, version, device_id, client_mutation_id, content_hash, payload, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,NOW())`,
+         (workspace_id, entity_type, entity_id, project_id, op, version, device_id, client_mutation_id, content_hash, payload, created_at, payload_exact)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,NOW(),$11::json)`,
         [
           wsId,
           entityType,
@@ -877,7 +881,7 @@ export async function pgPushSyncChanges(input: {
           deviceId,
           clientMutationId,
           contentHash,
-          JSON.stringify(versionedPayload),
+          stored.indexed,stored.exact,
         ],
       );
       accepted += 1;
@@ -938,7 +942,7 @@ export async function pgPullSyncChanges(input: {
         payload: Record<string, unknown>;
         created_at: Date;
       }>(
-        `SELECT seq, entity_type, entity_id, project_id, op, version, device_id, payload, created_at
+        `SELECT seq, entity_type, entity_id, project_id, op, version, device_id, COALESCE(payload_exact,payload::json) AS payload, created_at
          FROM sync_changes
          WHERE workspace_id = $1 AND project_id = $2 AND seq > $3 AND seq <= $5
          ORDER BY seq ASC
@@ -956,7 +960,7 @@ export async function pgPullSyncChanges(input: {
         payload: Record<string, unknown>;
         created_at: Date;
       }>(
-        `SELECT seq, entity_type, entity_id, project_id, op, version, device_id, payload, created_at
+        `SELECT seq, entity_type, entity_id, project_id, op, version, device_id, COALESCE(payload_exact,payload::json) AS payload, created_at
          FROM sync_changes
          WHERE workspace_id = $1 AND seq > $2 AND seq <= $4
          ORDER BY seq ASC
