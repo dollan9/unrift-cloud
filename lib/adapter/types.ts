@@ -17,6 +17,17 @@ export interface Capabilities {
   events: boolean;
 }
 
+export interface ComponentHealthDetail {
+  status: "healthy" | "degraded" | "unavailable" | "running" | "warming" | "unknown";
+  latencyMs?: number | null;
+  scanning?: boolean;
+  stale?: boolean;
+  lastScannedAt?: string | null;
+  fileCount?: number | null;
+  message?: string | null;
+  checkedAt?: string;
+}
+
 export interface AdapterHealth {
   status: ConnectionStatus;
   mode: AdapterMode;
@@ -27,6 +38,7 @@ export interface AdapterHealth {
   sse: "connected" | "disconnected" | "idle";
   message: string | null;
   capabilities: Capabilities;
+  components?: Record<string, ComponentHealthDetail>;
 }
 
 export type VerificationState = "verified" | "unverified";

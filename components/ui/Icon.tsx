@@ -1,11 +1,18 @@
 import {
   Activity,
+  Archive,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
+  BarChart3,
+  Bell,
+  BookOpen,
+  Bot,
+  Brain,
   Calendar,
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -13,34 +20,57 @@ import {
   CircleHelp,
   CircleX,
   Clock,
+  Code2,
   Copy,
+  Cpu,
   Database,
   Download,
   ExternalLink,
   File,
+  FileText,
   Folder,
+  FolderKanban,
+  GitBranch,
+  Globe,
+  HardDrive,
+  Hash,
   History,
   House,
   Info,
   KeyRound,
   Laptop,
+  Layers,
+  LayoutGrid,
   Link,
+  List,
   Lock,
   LogOut,
   Menu,
+  MessageSquare,
   Monitor,
   Moon,
+  Network,
+  PanelLeft,
+  Pin,
   Plug,
   Plus,
   RefreshCw,
+  ScrollText,
   Search,
   Server,
+  Shield,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
+  Star,
   Sun,
+  Table2,
+  Trash2,
   TriangleAlert,
   User,
+  Workflow,
   X,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import type { SVGProps } from "react";
@@ -66,9 +96,11 @@ export type IconName =
   | "download"
   | "folder"
   | "file"
+  | "file-text"
   | "search"
   | "refresh"
   | "shield"
+  | "shield-plain"
   | "clock"
   | "arrow-up-right"
   | "plug"
@@ -87,7 +119,36 @@ export type IconName =
   | "user"
   | "link"
   | "circle-check"
-  | "help";
+  | "help"
+  | "projects"
+  | "tasks"
+  | "roadmap"
+  | "knowledge"
+  | "channels"
+  | "ai"
+  | "brain"
+  | "sparkles"
+  | "cpu"
+  | "globe"
+  | "universe"
+  | "automations"
+  | "analytics"
+  | "code"
+  | "drive"
+  | "audit"
+  | "bell"
+  | "sidebar"
+  | "star"
+  | "pin"
+  | "hash"
+  | "archive"
+  | "trash"
+  | "git"
+  | "board"
+  | "table"
+  | "list"
+  | "layers"
+  | "zap";
 
 const ICONS: Record<IconName, LucideIcon> = {
   home: House,
@@ -110,9 +171,11 @@ const ICONS: Record<IconName, LucideIcon> = {
   download: Download,
   folder: Folder,
   file: File,
+  "file-text": FileText,
   search: Search,
   refresh: RefreshCw,
   shield: ShieldCheck,
+  "shield-plain": Shield,
   clock: Clock,
   "arrow-up-right": ArrowUpRight,
   plug: Plug,
@@ -132,6 +195,35 @@ const ICONS: Record<IconName, LucideIcon> = {
   link: Link,
   "circle-check": CircleCheck,
   help: CircleHelp,
+  projects: FolderKanban,
+  tasks: CheckSquare,
+  roadmap: Workflow,
+  knowledge: BookOpen,
+  channels: MessageSquare,
+  ai: Bot,
+  brain: Brain,
+  sparkles: Sparkles,
+  cpu: Cpu,
+  globe: Globe,
+  universe: Network,
+  automations: Zap,
+  analytics: BarChart3,
+  code: Code2,
+  drive: HardDrive,
+  audit: ScrollText,
+  bell: Bell,
+  sidebar: PanelLeft,
+  star: Star,
+  pin: Pin,
+  hash: Hash,
+  archive: Archive,
+  trash: Trash2,
+  git: GitBranch,
+  board: LayoutGrid,
+  table: Table2,
+  list: List,
+  layers: Layers,
+  zap: Zap,
 };
 
 export function Icon({

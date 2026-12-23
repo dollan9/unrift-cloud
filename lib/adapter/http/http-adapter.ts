@@ -23,6 +23,7 @@ interface HealthPayload {
   status?: "connected" | "degraded";
   protocolVersion?: string;
   capabilities?: AdapterHealth["capabilities"];
+  components?: AdapterHealth["components"];
 }
 
 interface DownloadHead {
@@ -65,16 +66,28 @@ export class HttpAdapter implements UnriftAdapter {
         retries: 0,
         timeoutMs: 4000,
       });
+      const scanComponent = payload.components?.scan;
+      const storageComponent = payload.components?.storage;
+      const derivedStatus =
+        payload.status === "degraded" ||
+        storageComponent?.status === "unavailable" ||
+        scanComponent?.status === "degraded"
+          ? "degraded"
+          : "connected";
       return {
-        status: payload.status === "degraded" ? "degraded" : "connected",
+        status: derivedStatus,
         mode: "live",
         protocolVersion: payload.protocolVersion || "1.0",
         endpointLabel: this.endpointLabel,
         latencyMs: Date.now() - started,
         lastHandshakeAt: new Date().toISOString(),
-        sse: "connected",
-        message: `Connected to ${this.endpointLabel}`,
+        sse: derivedStatus === "connected" ? "connected" : "idle",
+        message:
+          derivedStatus === "degraded"
+            ? scanComponent?.message || storageComponent?.message || `Connected to ${this.endpointLabel} (degraded)`
+            : `Connected to ${this.endpointLabel}`,
         capabilities: payload.capabilities ?? DEFAULT_CAPABILITIES,
+        components: payload.components,
       };
     } catch (error) {
       return {
