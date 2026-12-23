@@ -28,10 +28,34 @@ export async function POST(request: Request) {
     if (!body) return wsJson({ error: "Invalid JSON body", code: "VALIDATION" }, 400);
 
     const kind = String(body.kind ?? "");
-    if (kind !== "composio" && kind !== "nango") {
-      throw new WorkspaceError("VALIDATION", "Provider kind must be 'composio' or 'nango'", 400);
-    }
     const store = getConnectStore();
+    if (kind === "all" && body.action === "sync") {
+      const synced = await store.syncPublicRegistries();
+      for (const extra of ["composio", "nango"] as const) {
+        if (await store.getProviderSecret(extra)) {
+          await store.syncProviderCatalog(extra).catch(() => null);
+        }
+      }
+      const providers = await store.listProviders();
+      return wsJson({ synced, providers });
+    }
+
+    if (kind === "remote_mcp" || kind === "apis_guru" || kind === "nango_oss") {
+      if (body.action !== "sync") {
+        throw new WorkspaceError("VALIDATION", `Public provider '${kind}' does not require an API key`, 400);
+      }
+      const synced = await store.syncProviderCatalog(kind);
+      const providers = await store.listProviders();
+      return wsJson({ synced, providers });
+    }
+
+    if (kind !== "composio" && kind !== "nango") {
+      throw new WorkspaceError(
+        "VALIDATION",
+        "Provider kind must be 'all', 'remote_mcp', 'apis_guru', 'nango_oss', 'composio', or 'nango'",
+        400,
+      );
+    }
     if (body.action === "sync") {
       const synced = await store.syncProviderCatalog(kind);
       const providers = await store.listProviders();

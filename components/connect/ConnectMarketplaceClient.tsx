@@ -1,12 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { GatewayTesterClient } from "@/components/workspace/GatewayTesterClient";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppDetailDrawer, type SimpleProject } from "@/components/connect/AppDetailDrawer";
+import { AppLogo } from "@/components/connect/AppLogo";
+import { Dialog } from "@/components/ui/Dialog";
+import { Icon } from "@/components/ui/Icon";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { useToast } from "@/components/ui/Toast";
 import { CONNECT_CATEGORIES } from "@/lib/connect/catalog-native";
 import type {
   ConnectAccessMode,
-  ConnectAuthMethod,
   ConnectCatalogApp,
+  ConnectCategory,
   ConnectCustomConnector,
   ConnectExecutionRecord,
   ConnectProjectBinding,
@@ -15,978 +20,1336 @@ import type {
   ConnectWorkspacePolicy,
   SafeConnectAccount,
 } from "@/lib/connect/types";
-import type { GatewayCapability } from "@/lib/workspace/gateway";
 
-type TabId = "discover" | "connected" | "custom" | "providers" | "activity" | "policy" | "gateway";
+type TabId = "discover" | "connected" | "shared" | "custom" | "activity";
 
-interface ProjectSummary {
-  id: string;
-  name: string;
+const CATEGORY_LABEL = new Map<string, string>(
+  CONNECT_CATEGORIES.map((c) => [c.id, c.label]),
+);
+
+const SOURCE_BADGE: Record<string, string> = {
+  native: "Official",
+  remote_mcp: "MCP Registry",
+  apis_guru: "OpenAPI",
+  nango_oss: "Template",
+  composio: "Composio",
+  nango: "Nango",
+  custom_http: "Custom",
+  local_mcp: "Local MCP",
+};
+
+interface CatalogCounts {
+  totalApps: number;
+  totalActions: number;
+  managedAuthApps: number;
+  categoryCounts: Record<string, number>;
+  lastCatalogSyncAt: string | null;
 }
-
-const MAINTENANCE_LABELS: Record<string, string> = {
-  official_provider: "Official UNRIFT",
-  official_remote_mcp: "Official Remote MCP",
-  third_party_official_api: "Official API",
-  community: "Community",
-  custom: "Custom",
-  experimental: "Experimental",
-};
-
-const STATUS_BADGE: Record<string, string> = {
-  connected: "badge-success",
-  connecting: "badge-warning",
-  degraded: "badge-warning",
-  rate_limited: "badge-warning",
-  expired: "badge-danger",
-  revoked: "badge-danger",
-  disabled: "badge-neutral",
-  unconfigured: "badge-neutral",
-};
 
 export function ConnectMarketplaceClient({
   initialCatalog,
+  initialTotal,
   initialCounts,
   initialAccounts,
   initialProviders,
   initialPolicy,
-  initialCustom,
+  initialCustomConnectors,
   initialBindings,
   projects,
-  capabilities,
 }: {
   initialCatalog: ConnectCatalogApp[];
-  initialCounts: { totalApps: number; totalActions: number; managedAuthApps: number };
+  initialTotal: number;
+  initialCounts: CatalogCounts;
   initialAccounts: SafeConnectAccount[];
   initialProviders: ConnectProviderRecord[];
   initialPolicy: ConnectWorkspacePolicy;
-  initialCustom: ConnectCustomConnector[];
+  initialCustomConnectors: ConnectCustomConnector[];
   initialBindings: ConnectProjectBinding[];
-  projects: ProjectSummary[];
-  capabilities: GatewayCapability[];
+  projects: SimpleProject[];
 }) {
+  const toast = useToast();
+
+  // Primary UI state
   const [tab, setTab] = useState<TabId>("discover");
-  const [catalog, setCatalog] = useState<ConnectCatalogApp[]>(initialCatalog);
-  const [counts, setCounts] = useState(initialCounts);
+  const [apps, setApps] = useState<ConnectCatalogApp[]>(initialCatalog);
+  const [total, setTotal] = useState<number>(initialTotal);
+  const [counts, setCounts] = useState<CatalogCounts>(initialCounts);
   const [accounts, setAccounts] = useState<SafeConnectAccount[]>(initialAccounts);
   const [providers, setProviders] = useState<ConnectProviderRecord[]>(initialProviders);
   const [policy, setPolicy] = useState<ConnectWorkspacePolicy>(initialPolicy);
-  const [customConnectors, setCustomConnectors] = useState<ConnectCustomConnector[]>(initialCustom);
+  const [customConnectors, setCustomConnectors] = useState<ConnectCustomConnector[]>(initialCustomConnectors);
   const [bindings, setBindings] = useState<ConnectProjectBinding[]>(initialBindings);
-  const [executions, setExecutions] = useState<ConnectExecutionRecord[]>([]);
-  const [webhooks, setWebhooks] = useState<ConnectWebhookEventRecord[]>([]);
 
-  // Search & Filters
+  // Discovery Filters & Pagination
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
-  const [maintenanceFilter, setMaintenanceFilter] = useState("all");
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [sourceFilter, setSourceFilter] = useState("all");
+  const [authFilter, setAuthFilter] = useState("all");
+  const [connectedOnly, setConnectedOnly] = useState(false);
+  const [sort, setSort] = useState<"recommended" | "actions" | "name">("recommended");
+  const [offset, setOffset] = useState(0);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
-  // Connect Modal State
-  const [connectingApp, setConnectingApp] = useState<ConnectCatalogApp | null>(null);
-  const [connLabel, setConnLabel] = useState("");
-  const [connIdentifier, setConnIdentifier] = useState("");
-  const [connAuthMethod, setConnAuthMethod] = useState<ConnectAuthMethod>("bearer");
-  const [connToken, setConnToken] = useState("");
-  const [connEndpoint, setConnEndpoint] = useState("");
-  const [connVerify, setConnVerify] = useState(true);
-  const [connAccessMode, setConnAccessMode] = useState<ConnectAccessMode>("all_assistants");
+  // Drawers & Modals
+  const [selectedApp, setSelectedApp] = useState<ConnectCatalogApp | null>(null);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false);
 
-  // Custom Connector Form State
-  const [custName, setCustName] = useState("");
-  const [custKind, setCustKind] = useState<ConnectCustomConnector["kind"]>("remote_mcp");
-  const [custEndpoint, setCustEndpoint] = useState("");
-  const [custToken, setCustToken] = useState("");
-  const [custDesc, setCustDesc] = useState("");
-  const [custOpenApiText, setCustOpenApiText] = useState("");
+  // Custom connector form
+  const [customName, setCustomName] = useState("");
+  const [customKind, setCustomKind] = useState<ConnectCustomConnector["kind"]>("remote_mcp");
+  const [customUrl, setCustomUrl] = useState("");
+  const [customToken, setCustomToken] = useState("");
+  const [customCategory, setCustomCategory] = useState<ConnectCategory>("custom");
+  const [customDescription, setCustomDescription] = useState("");
+  const [customSpecJson, setCustomSpecJson] = useState("");
+  const [savingCustom, setSavingCustom] = useState(false);
 
-  // Provider Backend Form State
-  const [composioKey, setComposioKey] = useState("");
-  const [nangoKey, setNangoKey] = useState("");
-  const [nangoHost, setNangoHost] = useState("https://api.nango.dev");
+  // Admin: provider credentials & gateway test
+  const [providerKindInput, setProviderKindInput] = useState<"composio" | "nango">("composio");
+  const [providerKeyInput, setProviderKeyInput] = useState("");
+  const [savingProvider, setSavingProvider] = useState(false);
+  const [testActionId, setTestActionId] = useState("github:list_repos");
+  const [testArgsJson, setTestArgsJson] = useState("{}");
+  const [testResult, setTestResult] = useState<string | null>(null);
+  const [testingGateway, setTestingGateway] = useState(false);
 
-  // Project Binding Form
-  const [bindAccountId, setBindAccountId] = useState("");
-  const [bindProjectId, setBindProjectId] = useState(projects[0]?.id ?? "");
-  const [bindResourceType, setBindResourceType] = useState("repository");
-  const [bindResourceLabel, setBindResourceLabel] = useState("");
-  const [bindResourceUrl, setBindResourceUrl] = useState("");
+  // Activity lazy load
+  const [executions, setExecutions] = useState<ConnectExecutionRecord[]>([]);
+  const [webhooks, setWebhooks] = useState<ConnectWebhookEventRecord[]>([]);
+  const [loadingActivity, setLoadingActivity] = useState(false);
 
-  const flash = useCallback((kind: "ok" | "err", text: string) => {
-    setNotice({ kind, text });
-  }, []);
+  const pageSize = 48;
+  const didMountRef = useRef(false);
 
-  const refreshAll = useCallback(async () => {
-    const [catRes, accRes, prvRes, polRes, custRes, bindRes] = await Promise.all([
-      fetch("/api/connect/catalog?limit=120", { cache: "no-store" }),
-      fetch("/api/connect/accounts", { cache: "no-store" }),
-      fetch("/api/connect/providers", { cache: "no-store" }),
-      fetch("/api/connect/policy", { cache: "no-store" }),
-      fetch("/api/connect/custom", { cache: "no-store" }),
-      fetch("/api/connect/bindings", { cache: "no-store" }),
-    ]);
-    if (catRes.ok) {
-      const j = (await catRes.json()) as { apps: ConnectCatalogApp[]; counts: typeof counts };
-      setCatalog(j.apps);
-      setCounts(j.counts);
-    }
-    if (accRes.ok) setAccounts(((await accRes.json()) as { accounts: SafeConnectAccount[] }).accounts);
-    if (prvRes.ok) setProviders(((await prvRes.json()) as { providers: ConnectProviderRecord[] }).providers);
-    if (polRes.ok) setPolicy(((await polRes.json()) as { policy: ConnectWorkspacePolicy }).policy);
-    if (custRes.ok) setCustomConnectors(((await custRes.json()) as { connectors: ConnectCustomConnector[] }).connectors);
-    if (bindRes.ok) setBindings(((await bindRes.json()) as { bindings: ConnectProjectBinding[] }).bindings);
-  }, []);
-
-  const loadActivity = useCallback(async () => {
-    const res = await fetch("/api/connect/activity?limit=60", { cache: "no-store" });
-    if (res.ok) {
-      const j = (await res.json()) as { executions: ConnectExecutionRecord[]; webhooks: ConnectWebhookEventRecord[] };
-      setExecutions(j.executions);
-      setWebhooks(j.webhooks);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (tab === "activity") void loadActivity();
-  }, [tab, loadActivity]);
-
-  const filteredCatalog = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return catalog.filter((app) => {
-      if (category !== "all" && app.category !== category && !app.categories.includes(category as never)) return false;
-      if (maintenanceFilter !== "all" && app.maintenanceClass !== maintenanceFilter) return false;
-      if (q) {
-        const hay = `${app.slug} ${app.name} ${app.description} ${app.categories.join(" ")}`.toLowerCase();
-        return hay.includes(q);
-      }
-      return true;
-    });
-  }, [catalog, query, category, maintenanceFilter]);
-
-  const activeAccountCount = useMemo(
-    () => accounts.filter((a) => a.status === "connected" && a.enabled).length,
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => a.status !== "revoked"),
     [accounts],
   );
+  const connectedSlugSet = useMemo(
+    () => new Set(activeAccounts.map((a) => a.appSlug)),
+    [activeAccounts],
+  );
+  const sharedAccounts = useMemo(
+    () => activeAccounts.filter((a) => a.enabled),
+    [activeAccounts],
+  );
 
-  function openConnectModal(app: ConnectCatalogApp) {
-    setConnectingApp(app);
-    setConnLabel(`${app.name} Account`);
-    setConnIdentifier("");
-    setConnAuthMethod(app.managedAuthAvailable ? "composio_managed" : app.authMethods[0] ?? "bearer");
-    setConnToken("");
-    setConnEndpoint(app.remoteMcpUrl || app.apiBaseUrl || "");
-    setConnVerify(app.providerKind !== "local_mcp");
-    setConnAccessMode(policy.autoShareWithAssistants ? "all_assistants" : "selected_assistants");
-  }
+  const fetchCatalog = useCallback(
+    async (opts?: { nextOffset?: number; append?: boolean }) => {
+      const targetOffset = opts?.nextOffset ?? 0;
+      setLoadingCatalog(true);
+      try {
+        const params = new URLSearchParams();
+        if (query.trim()) params.set("q", query.trim());
+        if (category !== "all") params.set("category", category);
+        if (sourceFilter !== "all") params.set("providerKind", sourceFilter);
+        if (authFilter !== "all") params.set("authMethod", authFilter);
+        if (connectedOnly) params.set("connectedOnly", "true");
+        params.set("sort", sort);
+        params.set("limit", String(pageSize));
+        params.set("offset", String(targetOffset));
 
-  async function submitConnect(e: React.FormEvent) {
-    e.preventDefault();
-    if (!connectingApp) return;
-    setBusy("connect");
+        const res = await fetch(`/api/connect/catalog?${params.toString()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          apps: ConnectCatalogApp[];
+          total: number;
+          counts: CatalogCounts;
+        };
+        setApps((prev) => (opts?.append ? [...prev, ...json.apps] : json.apps));
+        setTotal(json.total);
+        setCounts(json.counts);
+        setOffset(targetOffset);
+      } finally {
+        setLoadingCatalog(false);
+      }
+    },
+    [query, category, sourceFilter, authFilter, connectedOnly, sort],
+  );
+
+  // Live filter & debounced search
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void fetchCatalog({ nextOffset: 0, append: false });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [fetchCatalog]);
+
+  const reloadWorkspaceState = useCallback(async () => {
+    const [accRes, bindRes, custRes, provRes, polRes] = await Promise.all([
+      fetch("/api/connect/accounts", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/connect/bindings", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/connect/custom", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/connect/providers", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/connect/policy", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+    ]);
+    if (accRes?.accounts) setAccounts(accRes.accounts);
+    if (bindRes?.bindings) setBindings(bindRes.bindings);
+    if (custRes?.connectors) setCustomConnectors(custRes.connectors);
+    if (provRes?.providers) setProviders(provRes.providers);
+    if (polRes?.policy) setPolicy(polRes.policy);
+    await fetchCatalog({ nextOffset: 0, append: false });
+  }, [fetchCatalog]);
+
+  useEffect(() => {
+    if (tab !== "activity") return;
+    let cancelled = false;
+    setLoadingActivity(true);
+    fetch("/api/connect/activity?limit=50", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { executions?: ConnectExecutionRecord[]; webhooks?: ConnectWebhookEventRecord[] } | null) => {
+        if (!cancelled && json) {
+          setExecutions(json.executions ?? []);
+          setWebhooks(json.webhooks ?? []);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingActivity(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
+
+  async function handleRefreshCatalog() {
+    setRefreshingCatalog(true);
     try {
-      const res = await fetch("/api/connect/accounts", {
+      const res = await fetch("/api/connect/catalog", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          appSlug: connectingApp.slug,
-          providerKind: connAuthMethod === "composio_managed" ? "composio" : connAuthMethod === "nango_managed" ? "nango" : connectingApp.providerKind,
-          label: connLabel,
-          accountIdentifier: connIdentifier,
-          authMethod: connAuthMethod,
-          accessToken: connToken || undefined,
-          apiKey: connToken || undefined,
-          endpointUrl: connEndpoint || undefined,
-          accessMode: connAccessMode,
-          verify: connVerify,
-          startOAuth: connAuthMethod === "composio_managed" || connAuthMethod === "nango_managed",
-        }),
+        body: JSON.stringify({}),
       });
-      const data = (await res.json()) as {
-        account?: SafeConnectAccount;
-        redirectUrl?: string;
-        verification?: { ok: boolean; detail: string } | null;
+      const json = (await res.json()) as {
         error?: string;
+        providersSynced?: string[];
+        counts?: CatalogCounts;
+        providers?: ConnectProviderRecord[];
       };
-      if (!res.ok) {
-        flash("err", data.error || "Failed to connect account");
-        return;
-      }
-      if (data.redirectUrl) {
-        window.location.assign(data.redirectUrl);
-        return;
-      }
-      setConnectingApp(null);
-      await refreshAll();
-      if (data.verification) {
-        flash(data.verification.ok ? "ok" : "err", `${connectingApp.name}: ${data.verification.detail}`);
-      } else {
-        flash("ok", `Connected ${connectingApp.name} (${connLabel}) — now discoverable by authorized UNRIFT assistants.`);
-      }
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function runAccountAction(accountId: string, body: Record<string, unknown>, okMsg: string) {
-    setBusy(accountId);
-    try {
-      const res = await fetch(`/api/connect/accounts/${encodeURIComponent(accountId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+      if (!res.ok) throw new Error(json.error ?? "Refresh failed");
+      if (json.providers) setProviders(json.providers);
+      if (json.counts) setCounts(json.counts);
+      await fetchCatalog({ nextOffset: 0, append: false });
+      toast({
+        title: "Catalog refreshed",
+        message: `${(json.counts?.totalApps ?? counts.totalApps).toLocaleString()} integrations synchronized.`,
+        kind: "success",
       });
-      const data = (await res.json()) as { verification?: { ok: boolean; detail: string }; error?: string };
-      if (!res.ok) {
-        flash("err", data.error || "Account update failed");
-        return;
-      }
-      await refreshAll();
-      if (data.verification) {
-        flash(data.verification.ok ? "ok" : "err", data.verification.detail);
-      } else {
-        flash("ok", okMsg);
-      }
+    } catch (err) {
+      toast({
+        title: "Refresh failed",
+        message: err instanceof Error ? err.message : "Could not sync upstream catalogs",
+        kind: "error",
+      });
     } finally {
-      setBusy(null);
+      setRefreshingCatalog(false);
     }
   }
 
-  async function deleteAccount(accountId: string) {
-    setBusy(accountId);
-    try {
-      const res = await fetch(`/api/connect/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" });
-      if (!res.ok) {
-        flash("err", "Failed to remove connected account");
-        return;
-      }
-      await refreshAll();
-      flash("ok", "Account disconnected and encrypted credentials purged.");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function submitCustomConnector(e: React.FormEvent) {
+  async function handleCreateCustom(e: React.FormEvent) {
     e.preventDefault();
-    setBusy("custom");
+    setSavingCustom(true);
     try {
       let openapiSpec: Record<string, unknown> | undefined;
-      if (custKind === "openapi" && custOpenApiText.trim()) {
-        try {
-          openapiSpec = JSON.parse(custOpenApiText) as Record<string, unknown>;
-        } catch {
-          flash("err", "OpenAPI specification must be valid JSON");
-          return;
-        }
+      if (customSpecJson.trim()) {
+        openapiSpec = JSON.parse(customSpecJson.trim()) as Record<string, unknown>;
       }
       const res = await fetch("/api/connect/custom", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: custName,
-          kind: custKind,
-          endpointUrl: custEndpoint,
-          description: custDesc,
-          bearerToken: custToken || undefined,
+          name: customName.trim(),
+          kind: customKind,
+          endpointUrl: customUrl.trim(),
+          category: customCategory,
+          description: customDescription.trim(),
+          bearerToken: customToken.trim() || undefined,
           openapiSpec,
         }),
       });
-      const data = (await res.json()) as { connector?: ConnectCustomConnector; error?: string };
-      if (!res.ok) {
-        flash("err", data.error || "Failed to create custom connector");
-        return;
-      }
-      setCustName("");
-      setCustEndpoint("");
-      setCustToken("");
-      setCustDesc("");
-      setCustOpenApiText("");
-      await refreshAll();
-      flash(
-        "ok",
-        `Registered custom connector "${data.connector?.name}" with ${data.connector?.actions.length ?? 0} discovered action(s).`,
-      );
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Failed to create custom connector");
+      setCustomName("");
+      setCustomUrl("");
+      setCustomToken("");
+      setCustomDescription("");
+      setCustomSpecJson("");
+      toast({ title: "Custom connector added", kind: "success" });
+      await reloadWorkspaceState();
+    } catch (err) {
+      toast({
+        title: "Could not add connector",
+        message: err instanceof Error ? err.message : "Invalid input",
+        kind: "error",
+      });
     } finally {
-      setBusy(null);
+      setSavingCustom(false);
     }
   }
 
-  async function configureProvider(kind: "composio" | "nango", apiKey: string, baseUrl?: string) {
-    setBusy(`prv_${kind}`);
+  async function handleDeleteCustom(id: string) {
+    try {
+      const res = await fetch(`/api/connect/custom?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Delete failed");
+      toast({ title: "Custom connector removed", kind: "info" });
+      await reloadWorkspaceState();
+    } catch (err) {
+      toast({
+        title: "Remove failed",
+        message: err instanceof Error ? err.message : "Error",
+        kind: "error",
+      });
+    }
+  }
+
+  async function handleAccountPatch(id: string, body: Record<string, unknown>, msg: string) {
+    try {
+      const res = await fetch(`/api/connect/accounts/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = (await res.json()) as { error?: string; verification?: { ok: boolean; detail: string } };
+      if (!res.ok) throw new Error(json.error ?? "Update failed");
+      toast({ title: msg, message: json.verification?.detail, kind: "success" });
+      await reloadWorkspaceState();
+    } catch (err) {
+      toast({
+        title: "Update failed",
+        message: err instanceof Error ? err.message : "Error",
+        kind: "error",
+      });
+    }
+  }
+
+  async function handleSaveProvider(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingProvider(true);
     try {
       const res = await fetch("/api/connect/providers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, apiKey, baseUrl, syncCatalog: true }),
+        body: JSON.stringify({
+          kind: providerKindInput,
+          apiKey: providerKeyInput.trim(),
+          syncCatalog: true,
+        }),
       });
-      const data = (await res.json()) as { provider?: ConnectProviderRecord; error?: string };
-      if (!res.ok) {
-        flash("err", data.error || `Failed to configure ${kind}`);
-        return;
-      }
-      if (kind === "composio") setComposioKey("");
-      if (kind === "nango") setNangoKey("");
-      await refreshAll();
-      flash("ok", `${kind} configured and catalog synced (${data.provider?.catalogAppCount ?? 0} apps discovered).`);
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Provider configuration failed");
+      setProviderKeyInput("");
+      toast({ title: `${providerKindInput} configured & synced`, kind: "success" });
+      await reloadWorkspaceState();
+    } catch (err) {
+      toast({
+        title: "Configuration failed",
+        message: err instanceof Error ? err.message : "Error",
+        kind: "error",
+      });
     } finally {
-      setBusy(null);
+      setSavingProvider(false);
     }
   }
 
-  async function syncProvider(kind: "composio" | "nango") {
-    setBusy(`sync_${kind}`);
-    try {
-      const res = await fetch("/api/connect/providers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, action: "sync" }),
-      });
-      const data = (await res.json()) as { synced?: { syncedApps: number; totalUpstream: number }; error?: string };
-      if (!res.ok) {
-        flash("err", data.error || `Failed to sync ${kind}`);
-        return;
-      }
-      await refreshAll();
-      flash("ok", `Synced ${data.synced?.syncedApps ?? 0} apps from ${kind} (${data.synced?.totalUpstream ?? 0} upstream).`);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function savePolicy(patch: Partial<ConnectWorkspacePolicy>) {
-    setBusy("policy");
+  async function handlePolicyPatch(patch: Partial<ConnectWorkspacePolicy>) {
     try {
       const res = await fetch("/api/connect/policy", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
-      const data = (await res.json()) as { policy?: ConnectWorkspacePolicy; error?: string };
-      if (!res.ok || !data.policy) {
-        flash("err", data.error || "Failed to update policy");
-        return;
-      }
-      setPolicy(data.policy);
-      flash("ok", "Workspace UNRIFT Connect access policy updated.");
-    } finally {
-      setBusy(null);
+      const json = (await res.json()) as { policy?: ConnectWorkspacePolicy; error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Failed to update policy");
+      if (json.policy) setPolicy(json.policy);
+      toast({ title: "Workspace policy updated", kind: "success" });
+    } catch (err) {
+      toast({ title: "Policy update failed", message: err instanceof Error ? err.message : "Error", kind: "error" });
     }
   }
 
-  async function addBinding(e: React.FormEvent) {
+  async function handleRunGatewayTest(e: React.FormEvent) {
     e.preventDefault();
-    if (!bindAccountId || !bindProjectId) return;
-    setBusy("bind");
+    setTestingGateway(true);
+    setTestResult(null);
     try {
-      const res = await fetch("/api/connect/bindings", {
+      const parsedArgs = testArgsJson.trim() ? (JSON.parse(testArgsJson.trim()) as Record<string, unknown>) : {};
+      const res = await fetch("/api/connect/execute", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          accountId: bindAccountId,
-          projectId: bindProjectId,
-          resourceType: bindResourceType,
-          resourceLabel: bindResourceLabel,
-          resourceUrl: bindResourceUrl || null,
-        }),
+        body: JSON.stringify({ actionId: testActionId.trim(), args: parsedArgs }),
       });
-      if (!res.ok) {
-        flash("err", "Failed to bind account to project");
-        return;
-      }
-      setBindResourceLabel("");
-      setBindResourceUrl("");
-      await refreshAll();
-      flash("ok", "External account bound to project — assistants will auto-discover it via project bootstrap.");
+      const json = await res.json();
+      setTestResult(JSON.stringify(json, null, 2));
+    } catch (err) {
+      setTestResult(err instanceof Error ? err.message : "Execution failed");
     } finally {
-      setBusy(null);
+      setTestingGateway(false);
     }
   }
 
+  const showRecommendedStrip =
+    tab === "discover" &&
+    !query.trim() &&
+    category === "all" &&
+    sourceFilter === "all" &&
+    authFilter === "all" &&
+    !connectedOnly &&
+    sort === "recommended" &&
+    apps.length >= 4;
+
+  const recommendedApps = showRecommendedStrip ? apps.slice(0, 4) : [];
+  const sortedCategories = useMemo(() => {
+    return [...CONNECT_CATEGORIES]
+      .filter((c) => c.id !== "all")
+      .sort((a, b) => (counts.categoryCounts[b.id] ?? 0) - (counts.categoryCounts[a.id] ?? 0));
+  }, [counts.categoryCounts]);
+
+  const hasActiveFilters =
+    Boolean(query.trim()) || category !== "all" || sourceFilter !== "all" || authFilter !== "all" || connectedOnly;
+
   return (
-    <div style={{ display: "grid", gap: 16 }}>
-      {/* Top KPI Summary Strip */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
-        <div className="panel" style={{ padding: 14 }}>
-          <div className="hint" style={{ fontSize: 11.5 }}>Discoverable Apps</div>
-          <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}>{counts.totalApps}</div>
-          <div className="hint" style={{ fontSize: 11 }}>{counts.totalActions} actions indexed</div>
-        </div>
-        <div className="panel" style={{ padding: 14 }}>
-          <div className="hint" style={{ fontSize: 11.5 }}>Connected Accounts</div>
-          <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}>{activeAccountCount}</div>
-          <div className="hint" style={{ fontSize: 11 }}>{accounts.length} total configured</div>
-        </div>
-        <div className="panel" style={{ padding: 14 }}>
-          <div className="hint" style={{ fontSize: 11.5 }}>Assistant Auto-Sharing</div>
-          <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}>
-            {policy.autoShareWithAssistants ? "Enabled" : "Manual"}
-          </div>
-          <div className="hint" style={{ fontSize: 11 }}>
-            {policy.autoShareWithAssistants ? "Connect once → all authorized AIs" : "Per-assistant allowlist"}
-          </div>
-        </div>
-        <div className="panel" style={{ padding: 14 }}>
-          <div className="hint" style={{ fontSize: 11.5 }}>Gateway &amp; MCP Ops</div>
-          <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}>{capabilities.length}</div>
-          <div className="hint" style={{ fontSize: 11 }}>Schema-on-demand Code Mode</div>
-        </div>
-      </div>
+    <>
+      <PageHeader
+        title="Integrations"
+        subtitle="Connect workspace tools, remote MCP servers, and APIs for unified AI execution."
+      >
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAdminOpen(true)}>
+          <Icon name="settings" size={13} />
+          Catalog & Settings
+        </button>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab("custom")}>
+          <Icon name="plus" size={13} />
+          Add Custom MCP
+        </button>
+      </PageHeader>
 
-      {notice ? (
-        <div className={`ws-banner ${notice.kind === "err" ? "ws-banner-danger" : ""}`} role="status">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-            <span>{notice.text}</span>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setNotice(null)}>
-              Dismiss
-            </button>
+      <div className="page-body">
+        <div className="mkt-shell">
+          {/* Top navigation bar */}
+          <div className="mkt-topbar">
+            <nav className="mkt-tabs" aria-label="Integrations views">
+              <button
+                type="button"
+                className="mkt-tab"
+                data-active={tab === "discover"}
+                onClick={() => setTab("discover")}
+              >
+                <Icon name="globe" size={13} />
+                Discover
+                <span className="mkt-tab-count">{counts.totalApps.toLocaleString()}</span>
+              </button>
+              <button
+                type="button"
+                className="mkt-tab"
+                data-active={tab === "connected"}
+                onClick={() => setTab("connected")}
+              >
+                <Icon name="plug" size={13} />
+                Connected
+                <span className="mkt-tab-count">{activeAccounts.length}</span>
+              </button>
+              <button
+                type="button"
+                className="mkt-tab"
+                data-active={tab === "shared"}
+                onClick={() => setTab("shared")}
+              >
+                <Icon name="ai" size={13} />
+                Shared
+                <span className="mkt-tab-count">{sharedAccounts.length}</span>
+              </button>
+              <button
+                type="button"
+                className="mkt-tab"
+                data-active={tab === "custom"}
+                onClick={() => setTab("custom")}
+              >
+                <Icon name="code" size={13} />
+                Custom
+                <span className="mkt-tab-count">{customConnectors.length}</span>
+              </button>
+              <button
+                type="button"
+                className="mkt-tab"
+                data-active={tab === "activity"}
+                onClick={() => setTab("activity")}
+              >
+                <Icon name="activity" size={13} />
+                Activity
+              </button>
+            </nav>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: "var(--text-muted)" }}>
+              {counts.lastCatalogSyncAt ? (
+                <span>Updated {new Date(counts.lastCatalogSyncAt).toLocaleDateString()}</span>
+              ) : null}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={refreshingCatalog}
+                onClick={handleRefreshCatalog}
+              >
+                <Icon name="refresh" size={12} />
+                {refreshingCatalog ? "Syncing..." : "Refresh Catalog"}
+              </button>
+            </div>
           </div>
-        </div>
-      ) : null}
 
-      {/* Navigation Tabs */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, borderBottom: "1px solid var(--border-subtle, #27272a)", paddingBottom: 10 }}>
-        {([
-          ["discover", `Discover (${counts.totalApps})`],
-          ["connected", `Connected (${accounts.length})`],
-          ["custom", `Custom Builder (${customConnectors.length})`],
-          ["providers", `Providers (${providers.filter((p) => p.configured).length}/${providers.length})`],
-          ["activity", "Activity & Webhooks"],
-          ["policy", "Access Policy"],
-          ["gateway", `Gateway Tester (${capabilities.length})`],
-        ] as Array<[TabId, string]>).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={`btn btn-sm ${tab === id ? "btn-primary" : "btn-secondary"}`}
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* TAB 1: DISCOVER MARKETPLACE */}
-      {tab === "discover" ? (
-        <div style={{ display: "grid", gap: 14 }}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-            <input
-              type="search"
-              className="input"
-              placeholder="Search apps, APIs, or actions (e.g. GitHub, Linear, Gmail, Stripe, Remote MCP)…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              style={{ flex: "1 1 280px" }}
-            />
-            <select className="input" value={category} onChange={(e) => setCategory(e.target.value)} style={{ width: 200 }}>
-              {CONNECT_CATEGORIES.map((c) => (
-                <option key={c.id} value={c.id}>{c.label}</option>
-              ))}
-            </select>
-            <select className="input" value={maintenanceFilter} onChange={(e) => setMaintenanceFilter(e.target.value)} style={{ width: 190 }}>
-              <option value="all">All provenance</option>
-              <option value="official_remote_mcp">Official Remote MCP</option>
-              <option value="third_party_official_api">Official API</option>
-              <option value="official_provider">Official UNRIFT</option>
-              <option value="custom">Custom</option>
-            </select>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))", gap: 12 }}>
-            {filteredCatalog.map((app) => {
-              const appAccounts = accounts.filter((a) => a.appSlug === app.slug && a.status === "connected");
-              return (
-                <div key={app.slug} className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
-                  <div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                      <div>
-                        <strong style={{ fontSize: 15 }}>{app.name}</strong>
-                        <div className="hint" style={{ fontSize: 11, marginTop: 2 }}>
-                          {MAINTENANCE_LABELS[app.maintenanceClass] ?? app.maintenanceClass} · {app.actionCount || app.actions.length} action(s)
-                        </div>
-                      </div>
-                      {appAccounts.length > 0 ? (
-                        <span className="badge badge-success">{appAccounts.length} connected</span>
-                      ) : app.managedAuthAvailable ? (
-                        <span className="badge">Managed OAuth</span>
-                      ) : null}
-                    </div>
-                    <p className="hint" style={{ fontSize: 12.5, marginTop: 8, lineHeight: 1.45 }}>
-                      {app.description}
-                    </p>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <span className="mono hint" style={{ fontSize: 11 }}>{app.category.replace(/_/g, " ")}</span>
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => openConnectModal(app)}>
-                      {appAccounts.length > 0 ? "Add Account" : "Connect"}
-                    </button>
-                  </div>
+          {/* ── DISCOVER TAB ──────────────────────────────────────────────── */}
+          {tab === "discover" ? (
+            <>
+              <div className="mkt-searchbar">
+                <div className="mkt-search-wrap">
+                  <span className="mkt-search-icon">
+                    <Icon name="search" size={15} />
+                  </span>
+                  <input
+                    type="search"
+                    className="mkt-search-input"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={`Search ${counts.totalApps.toLocaleString()} applications, MCP servers, or APIs...`}
+                    aria-label="Search integrations"
+                  />
                 </div>
-              );
-            })}
-          </div>
-          {filteredCatalog.length === 0 ? (
-            <div className="panel" style={{ padding: 24, textAlign: "center" }}>
-              <p className="hint">No matching integrations in the current catalog. Connect Composio or Nango in Providers for 2,000+ upstream apps, or register any API/MCP in Custom Builder.</p>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
 
-      {/* TAB 2: CONNECTED ACCOUNTS & PROJECT BINDINGS */}
-      {tab === "connected" ? (
-        <div style={{ display: "grid", gap: 16 }}>
-          {accounts.length === 0 ? (
-            <div className="panel" style={{ padding: 24 }}>
-              <strong>No external applications connected yet.</strong>
-              <p className="hint" style={{ marginTop: 6 }}>
-                Connect an app once from the Discover tab. Authorized AI assistants will discover and use it automatically without copying API keys.
-              </p>
-            </div>
-          ) : (
-            <div style={{ display: "grid", gap: 10 }}>
-              {accounts.map((acct) => (
-                <div key={acct.id} className="panel" style={{ padding: 16, display: "grid", gap: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <strong>{acct.appName}</strong>
-                        <span className="hint">· {acct.label}</span>
-                        {acct.isDefault ? <span className="badge">Default</span> : null}
-                        <span className={`badge ${STATUS_BADGE[acct.status] ?? ""}`}>{acct.status}</span>
+                {hasActiveFilters ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      setQuery("");
+                      setCategory("all");
+                      setSourceFilter("all");
+                      setAuthFilter("all");
+                      setConnectedOnly(false);
+                    }}
+                  >
+                    Clear filters
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm mkt-mobile-filters"
+                  onClick={() => setMobileFiltersOpen((v) => !v)}
+                >
+                  <Icon name="settings" size={13} />
+                  Filters
+                </button>
+              </div>
+
+              <div className="mkt-layout">
+                <div className="mkt-main">
+                  {recommendedApps.length > 0 ? (
+                    <section>
+                      <div className="mkt-section-head">
+                        <h2 className="mkt-section-title">Popular & Recommended</h2>
+                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          Ready to connect
+                        </span>
                       </div>
-                      <div className="hint mono" style={{ fontSize: 11.5, marginTop: 4 }}>
-                        {acct.id} · provider={acct.providerKind} · auth={acct.authMethod} · requests={acct.requestCount} · errors={acct.errorCount}
-                        {acct.accountIdentifier ? ` · ${acct.accountIdentifier}` : ""}
+                      <div className="mkt-featured-strip">
+                        {recommendedApps.map((app) => {
+                          const isConnected = connectedSlugSet.has(app.slug);
+                          const toolCount = Math.max(app.actionCount, app.actions.length);
+                          return (
+                            <button
+                              key={`rec-${app.slug}`}
+                              type="button"
+                              className="mkt-card"
+                              onClick={() => setSelectedApp(app)}
+                            >
+                              <div className="mkt-card-top">
+                                <div className="mkt-card-id">
+                                  <AppLogo slug={app.slug} name={app.name} logoUrl={app.logoUrl} size={38} />
+                                  <div style={{ minWidth: 0 }}>
+                                    <div className="mkt-card-title">{app.name}</div>
+                                    <div className="mkt-card-cat">{CATEGORY_LABEL.get(app.category) ?? app.category}</div>
+                                  </div>
+                                </div>
+                                {isConnected ? (
+                                  <span className="mkt-status-dot" data-state="connected">
+                                    Connected
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="mkt-card-desc">{app.description}</p>
+                              <div className="mkt-card-foot">
+                                <span>{toolCount > 0 ? `${toolCount} tools` : SOURCE_BADGE[app.providerKind] ?? "Integration"}</span>
+                                <span>{SOURCE_BADGE[app.providerKind] ?? "Official"}</span>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
-                      {acct.lastError ? (
-                        <div style={{ color: "var(--danger, #f87171)", fontSize: 12, marginTop: 4 }}>
-                          Last error: {acct.lastError}
-                        </div>
-                      ) : null}
+                    </section>
+                  ) : null}
+
+                  <section>
+                    <div className="mkt-section-head">
+                      <h2 className="mkt-section-title">
+                        {hasActiveFilters ? "Matching integrations" : "All integrations"}
+                      </h2>
+                      <span style={{ fontSize: 12, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                        {loadingCatalog ? "Updating..." : `${total.toLocaleString()} results`}
+                      </span>
                     </div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                      <select
-                        className="input"
-                        style={{ width: 155, fontSize: 12 }}
-                        value={acct.accessMode}
-                        onChange={(e) => void runAccountAction(acct.id, { accessMode: e.target.value }, `Updated access mode for ${acct.label}`)}
+
+                    {apps.length === 0 ? (
+                      <div
+                        style={{
+                          padding: "36px 20px",
+                          textAlign: "center",
+                          borderRadius: "var(--radius-lg)",
+                          border: "1px dashed var(--border-strong)",
+                          color: "var(--text-muted)",
+                        }}
                       >
-                        <option value="all_assistants">All assistants</option>
-                        <option value="read_only">Read-only</option>
-                        <option value="read_write">Read &amp; write</option>
-                        <option value="selected_projects">Selected projects</option>
-                        <option value="disabled">Paused</option>
-                      </select>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={busy === acct.id}
-                        onClick={() => void runAccountAction(acct.id, { action: "verify" }, "Connection verified")}
-                      >
-                        Test
-                      </button>
-                      {!acct.isDefault ? (
+                        <p style={{ margin: "0 0 12px", fontSize: 13.5 }}>
+                          No integrations matched your current search or filter selection.
+                        </p>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          disabled={busy === acct.id}
-                          onClick={() => void runAccountAction(acct.id, { isDefault: true }, `${acct.label} set as default`)}
+                          onClick={() => {
+                            setQuery("");
+                            setCategory("all");
+                            setSourceFilter("all");
+                            setAuthFilter("all");
+                            setConnectedOnly(false);
+                          }}
                         >
-                          Set Default
+                          Reset filters
                         </button>
-                      ) : null}
+                      </div>
+                    ) : (
+                      <div className="mkt-grid">
+                        {apps.map((app) => {
+                          const isConnected = connectedSlugSet.has(app.slug);
+                          const toolCount = Math.max(app.actionCount, app.actions.length);
+                          return (
+                            <button
+                              key={app.slug}
+                              type="button"
+                              className="mkt-card"
+                              onClick={() => setSelectedApp(app)}
+                            >
+                              <div className="mkt-card-top">
+                                <div className="mkt-card-id">
+                                  <AppLogo slug={app.slug} name={app.name} logoUrl={app.logoUrl} size={36} />
+                                  <div style={{ minWidth: 0 }}>
+                                    <div className="mkt-card-title">{app.name}</div>
+                                    <div className="mkt-card-cat">{CATEGORY_LABEL.get(app.category) ?? app.category}</div>
+                                  </div>
+                                </div>
+                                {isConnected ? (
+                                  <span className="mkt-status-dot" data-state="connected">
+                                    Connected
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              <p className="mkt-card-desc">
+                                {app.description || `${app.name} connector.`}
+                              </p>
+
+                              <div className="mkt-card-foot">
+                                <span>
+                                  {toolCount > 0
+                                    ? `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`
+                                    : app.remoteMcpUrl
+                                      ? "MCP server"
+                                      : app.openapiSpecUrl
+                                        ? "OpenAPI spec"
+                                        : "API template"}
+                                </span>
+                                <span>{SOURCE_BADGE[app.providerKind] ?? app.providerKind}</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Pagination */}
+                    {total > apps.length ? (
+                      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 12, marginTop: 18 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={loadingCatalog}
+                          onClick={() => fetchCatalog({ nextOffset: offset + pageSize, append: true })}
+                        >
+                          {loadingCatalog
+                            ? "Loading..."
+                            : `Load more (${apps.length.toLocaleString()} of ${total.toLocaleString()})`}
+                        </button>
+                      </div>
+                    ) : null}
+                  </section>
+                </div>
+
+                {/* Right-hand filter sidebar */}
+                <aside className="mkt-sidebar" data-open={mobileFiltersOpen}>
+                  <div className="mkt-filter-group">
+                    <span className="mkt-filter-label">Sort by</span>
+                    <select
+                      value={sort}
+                      onChange={(e) => setSort(e.target.value as "recommended" | "actions" | "name")}
+                      aria-label="Sort integrations"
+                    >
+                      <option value="recommended">Popular & Recommended</option>
+                      <option value="actions">Most Tools</option>
+                      <option value="name">Name (A–Z)</option>
+                    </select>
+                  </div>
+
+                  <div className="mkt-filter-group">
+                    <span className="mkt-filter-label">Status</span>
+                    <button
+                      type="button"
+                      className="mkt-filter-btn"
+                      data-active={!connectedOnly}
+                      onClick={() => setConnectedOnly(false)}
+                    >
+                      <span>All applications</span>
+                      <span className="mkt-filter-count">{counts.totalApps.toLocaleString()}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mkt-filter-btn"
+                      data-active={connectedOnly}
+                      onClick={() => setConnectedOnly(true)}
+                    >
+                      <span>Connected only</span>
+                      <span className="mkt-filter-count">{connectedSlugSet.size}</span>
+                    </button>
+                  </div>
+
+                  <div className="mkt-filter-group">
+                    <span className="mkt-filter-label">Source</span>
+                    <select
+                      value={sourceFilter}
+                      onChange={(e) => setSourceFilter(e.target.value)}
+                      aria-label="Filter by catalog source"
+                    >
+                      <option value="all">All Sources</option>
+                      <option value="native">UNRIFT Official</option>
+                      <option value="remote_mcp">Official MCP Registry</option>
+                      <option value="apis_guru">OpenAPI Directory</option>
+                      <option value="nango_oss">Nango Open Templates</option>
+                      <option value="composio">Composio Managed</option>
+                      <option value="custom_http">Custom Connectors</option>
+                    </select>
+                  </div>
+
+                  <div className="mkt-filter-group">
+                    <span className="mkt-filter-label">Authentication</span>
+                    <select
+                      value={authFilter}
+                      onChange={(e) => setAuthFilter(e.target.value)}
+                      aria-label="Filter by authentication method"
+                    >
+                      <option value="all">Any Method</option>
+                      <option value="oauth2">OAuth 2.0</option>
+                      <option value="api_key">API Key</option>
+                      <option value="bearer">Bearer Token</option>
+                      <option value="service_account">Service Account</option>
+                      <option value="composio_managed">Managed OAuth</option>
+                      <option value="none">No Auth Required</option>
+                    </select>
+                  </div>
+
+                  <div className="mkt-filter-group">
+                    <span className="mkt-filter-label">Categories</span>
+                    <div className="mkt-filter-list">
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={busy === acct.id}
-                        onClick={() => void runAccountAction(acct.id, { action: "revoke" }, `Revoked ${acct.label}`)}
+                        className="mkt-filter-btn"
+                        data-active={category === "all"}
+                        onClick={() => setCategory("all")}
                       >
-                        Revoke
+                        <span>All Categories</span>
+                        <span className="mkt-filter-count">{counts.totalApps.toLocaleString()}</span>
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={busy === acct.id}
-                        onClick={() => void deleteAccount(acct.id)}
-                      >
+                      {sortedCategories.map((c) => {
+                        const cnt = counts.categoryCounts[c.id] ?? 0;
+                        if (cnt === 0 && category !== c.id) return null;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            className="mkt-filter-btn"
+                            data-active={category === c.id}
+                            onClick={() => setCategory(c.id)}
+                          >
+                            <span>{c.label}</span>
+                            <span className="mkt-filter-count">{cnt.toLocaleString()}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </aside>
+              </div>
+            </>
+          ) : null}
+
+          {/* ── CONNECTED TAB ─────────────────────────────────────────────── */}
+          {tab === "connected" ? (
+            <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div className="mkt-section-head">
+                <h2 className="mkt-section-title">Connected Accounts ({activeAccounts.length})</h2>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab("discover")}>
+                  <Icon name="plus" size={13} />
+                  Connect new integration
+                </button>
+              </div>
+
+              {activeAccounts.length === 0 ? (
+                <div
+                  style={{
+                    padding: "40px 20px",
+                    textAlign: "center",
+                    borderRadius: "var(--radius-lg)",
+                    border: "1px dashed var(--border-strong)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  <p style={{ margin: "0 0 12px", fontSize: 13.5 }}>
+                    No integrations are connected yet. Browse the catalog to authorize an application once for all assistants.
+                  </p>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab("discover")}>
+                    Browse {counts.totalApps.toLocaleString()} integrations
+                  </button>
+                </div>
+              ) : (
+                <div className="mkt-grid">
+                  {activeAccounts.map((acc) => (
+                    <div
+                      key={acc.id}
+                      style={{
+                        padding: 16,
+                        borderRadius: "var(--radius-lg)",
+                        border: "1px solid var(--border)",
+                        background: "var(--surface)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 12,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                          <AppLogo slug={acc.appSlug} name={acc.appName} size={36} />
+                          <div style={{ minWidth: 0 }}>
+                            <div className="mkt-card-title">{acc.appName}</div>
+                            <div className="mkt-card-cat">{acc.label}</div>
+                          </div>
+                        </div>
+                        <span
+                          className="mkt-status-dot"
+                          data-state={acc.status === "connected" ? "connected" : "ready"}
+                        >
+                          {acc.status}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                        {acc.accountIdentifier ? `${acc.accountIdentifier} · ` : ""}
+                        Access: {acc.accessMode.replace("_", " ")} · {acc.enabled ? "Shared with AI" : "Paused"}
+                      </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={async () => {
+                            const found =
+                              apps.find((a) => a.slug === acc.appSlug) ??
+                              (await fetch(`/api/connect/catalog/${encodeURIComponent(acc.appSlug)}`)
+                                .then((r) => (r.ok ? r.json() : null))
+                                .then((d: { app?: ConnectCatalogApp } | null) => d?.app ?? null));
+                            if (found) setSelectedApp(found);
+                          }}
+                        >
+                          Manage
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => handleAccountPatch(acc.id, { action: "verify" }, "Connection verified")}
+                        >
+                          Test
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => handleAccountPatch(acc.id, { action: "revoke" }, "Account disconnected")}
+                        >
+                          Disconnect
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : null}
+
+          {/* ── SHARED WITH ASSISTANTS TAB ────────────────────────────────── */}
+          {tab === "shared" ? (
+            <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div className="mkt-section-head">
+                <h2 className="mkt-section-title">
+                  Shared Assistant Permissions ({sharedAccounts.length} active)
+                </h2>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  Auto-share new accounts: <strong>{policy.autoShareWithAssistants ? "On" : "Off"}</strong>
+                </span>
+              </div>
+
+              {activeAccounts.length === 0 ? (
+                <div
+                  style={{
+                    padding: "32px 20px",
+                    textAlign: "center",
+                    borderRadius: "var(--radius-lg)",
+                    border: "1px dashed var(--border-strong)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  Connect an account first to control which AI assistants and projects can access it.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {activeAccounts.map((acc) => (
+                    <div
+                      key={acc.id}
+                      style={{
+                        padding: 14,
+                        borderRadius: "var(--radius-lg)",
+                        border: "1px solid var(--border)",
+                        background: "var(--surface)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 14,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <AppLogo slug={acc.appSlug} name={acc.appName} size={34} />
+                        <div>
+                          <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                            {acc.appName} — {acc.label}
+                          </div>
+                          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                            Requests: {acc.requestCount} · Projects:{" "}
+                            {acc.allowedProjectIds ? acc.allowedProjectIds.length : "All authorized"}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <select
+                          value={acc.accessMode}
+                          onChange={(e) =>
+                            handleAccountPatch(
+                              acc.id,
+                              { accessMode: e.target.value as ConnectAccessMode },
+                              "Access mode updated",
+                            )
+                          }
+                        >
+                          <option value="read_only">Read-only</option>
+                          <option value="read_write">Read & Write</option>
+                          <option value="full">Full Access</option>
+                        </select>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${acc.enabled ? "btn-secondary" : "btn-primary"}`}
+                          onClick={() =>
+                            handleAccountPatch(
+                              acc.id,
+                              { enabled: !acc.enabled },
+                              acc.enabled ? "Paused assistant access" : "Enabled assistant access",
+                            )
+                          }
+                        >
+                          {acc.enabled ? "Shared" : "Paused"}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : null}
+
+          {/* ── CUSTOM MCP / API TAB ──────────────────────────────────────── */}
+          {tab === "custom" ? (
+            <section style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
+              <form
+                onSubmit={handleCreateCustom}
+                style={{
+                  padding: 18,
+                  borderRadius: "var(--radius-lg)",
+                  border: "1px solid var(--border)",
+                  background: "var(--surface)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 12,
+                }}
+              >
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Add Custom MCP Server or API</h2>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <label className="field">
+                    <span>Connector name</span>
+                    <input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder="Internal CRM" required />
+                  </label>
+                  <label className="field">
+                    <span>Protocol</span>
+                    <select value={customKind} onChange={(e) => setCustomKind(e.target.value as ConnectCustomConnector["kind"])}>
+                      <option value="remote_mcp">Remote MCP (HTTP / SSE)</option>
+                      <option value="rest">REST API / OpenAPI</option>
+                      <option value="local_mcp">Local MCP Bridge</option>
+                    </select>
+                  </label>
+                </div>
+                <label className="field">
+                  <span>Endpoint URL</span>
+                  <input
+                    type="url"
+                    value={customUrl}
+                    onChange={(e) => setCustomUrl(e.target.value)}
+                    placeholder="https://mcp.example.com/sse"
+                    required
+                  />
+                </label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <label className="field">
+                    <span>Category</span>
+                    <select value={customCategory} onChange={(e) => setCustomCategory(e.target.value as ConnectCategory)}>
+                      {CONNECT_CATEGORIES.filter((c) => c.id !== "all").map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Bearer token (optional)</span>
+                    <input
+                      type="password"
+                      value={customToken}
+                      onChange={(e) => setCustomToken(e.target.value)}
+                      placeholder="Stored encrypted"
+                    />
+                  </label>
+                </div>
+                <label className="field">
+                  <span>Description</span>
+                  <input
+                    value={customDescription}
+                    onChange={(e) => setCustomDescription(e.target.value)}
+                    placeholder="What assistants can do with this server"
+                  />
+                </label>
+                <label className="field">
+                  <span>OpenAPI 3.x JSON (optional)</span>
+                  <textarea
+                    rows={4}
+                    value={customSpecJson}
+                    onChange={(e) => setCustomSpecJson(e.target.value)}
+                    placeholder='{"openapi": "3.0.0", "paths": { ... }}'
+                    style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}
+                  />
+                </label>
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={savingCustom}>
+                    {savingCustom ? "Adding..." : "Register Connector"}
+                  </button>
+                </div>
+              </form>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
+                  Custom Connectors ({customConnectors.length})
+                </h2>
+                {customConnectors.length === 0 ? (
+                  <div
+                    style={{
+                      padding: 24,
+                      borderRadius: "var(--radius-lg)",
+                      border: "1px dashed var(--border-strong)",
+                      color: "var(--text-muted)",
+                      fontSize: 13,
+                    }}
+                  >
+                    No custom connectors added yet. Register any remote MCP endpoint or OpenAPI JSON specification on the left.
+                  </div>
+                ) : (
+                  customConnectors.map((c) => (
+                    <div
+                      key={c.id}
+                      style={{
+                        padding: 14,
+                        borderRadius: "var(--radius-lg)",
+                        border: "1px solid var(--border)",
+                        background: "var(--surface)",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "flex-start",
+                        gap: 12,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 14, fontWeight: 600 }}>{c.name}</div>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2, wordBreak: "break-all" }}>
+                          {c.kind} · {c.endpointUrl} · {c.actions.length} tools
+                        </div>
+                      </div>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDeleteCustom(c.id)}>
                         Remove
                       </button>
                     </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                  ))
+                )}
+              </div>
+            </section>
+          ) : null}
 
-          {/* Project Resource Bindings */}
-          <div className="panel" style={{ padding: 16, display: "grid", gap: 12 }}>
-            <div>
-              <strong>Project Integration Bindings</strong>
-              <p className="hint" style={{ fontSize: 12, marginTop: 4 }}>
-                Associate connected accounts and specific repositories, folders, or channels with a UNRIFT project so assistants discover them automatically during bootstrap.
-              </p>
-            </div>
-            {projects.length > 0 && accounts.length > 0 ? (
-              <form onSubmit={(e) => void addBinding(e)} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                <select className="input" value={bindProjectId} onChange={(e) => setBindProjectId(e.target.value)} style={{ minWidth: 160 }}>
-                  {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-                <select className="input" value={bindAccountId} onChange={(e) => setBindAccountId(e.target.value)} style={{ minWidth: 180 }}>
-                  <option value="">Select connected account…</option>
-                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.appName} ({a.label})</option>)}
-                </select>
-                <select className="input" value={bindResourceType} onChange={(e) => setBindResourceType(e.target.value)} style={{ width: 140 }}>
-                  <option value="repository">Repository</option>
-                  <option value="folder">Storage folder</option>
-                  <option value="channel">Channel</option>
-                  <option value="deployment">Deployment</option>
-                  <option value="database">Database</option>
-                  <option value="calendar">Calendar</option>
-                </select>
-                <input className="input" placeholder="Resource label (e.g. dollan9/unrift)" value={bindResourceLabel} onChange={(e) => setBindResourceLabel(e.target.value)} style={{ flex: "1 1 180px" }} />
-                <input className="input" placeholder="URL (optional)" value={bindResourceUrl} onChange={(e) => setBindResourceUrl(e.target.value)} style={{ flex: "1 1 180px" }} />
-                <button type="submit" className="btn btn-primary btn-sm" disabled={busy === "bind" || !bindAccountId}>Bind</button>
-              </form>
-            ) : (
-              <p className="hint" style={{ fontSize: 12 }}>Create a project and connect an external account to add project bindings.</p>
-            )}
-            {bindings.length > 0 ? (
-              <div style={{ display: "grid", gap: 6 }}>
-                {bindings.map((b) => (
-                  <div key={b.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, padding: "6px 0", borderTop: "1px solid var(--border-subtle, #27272a)" }}>
-                    <span>
-                      <strong>{b.appSlug}</strong> · {b.resourceType}: {b.resourceLabel}
-                      <span className="hint mono"> (project {b.projectId})</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={async () => {
-                        await fetch(`/api/connect/bindings?id=${encodeURIComponent(b.id)}`, { method: "DELETE" });
-                        await refreshAll();
+          {/* ── ACTIVITY TAB ──────────────────────────────────────────────── */}
+          {tab === "activity" ? (
+            <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div className="mkt-section-head">
+                <h2 className="mkt-section-title">Integration Execution & Webhook Activity</h2>
+                {loadingActivity ? <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading...</span> : null}
+              </div>
+              {executions.length === 0 && webhooks.length === 0 ? (
+                <div
+                  style={{
+                    padding: 32,
+                    textAlign: "center",
+                    borderRadius: "var(--radius-lg)",
+                    border: "1px dashed var(--border-strong)",
+                    color: "var(--text-muted)",
+                    fontSize: 13,
+                  }}
+                >
+                  No integration tool executions or webhooks recorded yet.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {executions.map((ex) => (
+                    <div
+                      key={ex.id}
+                      style={{
+                        padding: "10px 14px",
+                        borderRadius: "var(--radius-md)",
+                        border: "1px solid var(--border)",
+                        background: "var(--surface)",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 12,
                       }}
                     >
-                      Unbind
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>
+                          {ex.appSlug} · <code>{ex.actionName}</code>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                          {ex.assistantName} · {ex.externalLatencyMs + ex.unriftOverheadMs} ms · {new Date(ex.createdAt).toLocaleString()}
+                          {ex.summary ? ` · ${ex.summary}` : ""}
+                        </div>
+                      </div>
+                      <span
+                        className="mkt-status-dot"
+                        data-state={ex.status === "ok" ? "connected" : "ready"}
+                      >
+                        {ex.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : null}
         </div>
-      ) : null}
+      </div>
 
-      {/* TAB 3: CUSTOM INTEGRATION BUILDER */}
-      {tab === "custom" ? (
-        <div style={{ display: "grid", gap: 16 }}>
-          <form onSubmit={(e) => void submitCustomConnector(e)} className="panel" style={{ padding: 16, display: "grid", gap: 12 }}>
-            <div>
-              <strong>Custom Integration Builder</strong>
-              <p className="hint" style={{ fontSize: 12, marginTop: 4 }}>
-                Register any Streamable HTTP Remote MCP server (auto-discovers tools), OpenAPI 3.x JSON specification, REST/GraphQL API, or Webhook. Protected by strict HTTPS + SSRF validation.
-              </p>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
-              <input className="input" required placeholder="Connector name (e.g. Internal Billing API)" value={custName} onChange={(e) => setCustName(e.target.value)} />
-              <select className="input" value={custKind} onChange={(e) => setCustKind(e.target.value as ConnectCustomConnector["kind"])}>
-                <option value="remote_mcp">Remote MCP (Streamable HTTP)</option>
-                <option value="openapi">OpenAPI 3.x Spec (JSON)</option>
-                <option value="rest">Custom REST API</option>
-                <option value="graphql">GraphQL API</option>
-                <option value="webhook">Incoming Webhook</option>
-                <option value="local_mcp">Local Desktop MCP</option>
-              </select>
-              <input className="input" required placeholder="https://api.example.com/mcp" value={custEndpoint} onChange={(e) => setCustEndpoint(e.target.value)} />
-              <input className="input" type="password" placeholder="Optional Bearer token for discovery" value={custToken} onChange={(e) => setCustToken(e.target.value)} />
-            </div>
-            <input className="input" placeholder="Short description" value={custDesc} onChange={(e) => setCustDesc(e.target.value)} />
-            {custKind === "openapi" ? (
-              <textarea
-                className="input mono"
-                rows={6}
-                placeholder='Paste OpenAPI 3.x JSON spec here (e.g. {"openapi":"3.0.3","info":{"title":"..."},"servers":[{"url":"https://..."}],"paths":{...}})'
-                value={custOpenApiText}
-                onChange={(e) => setCustOpenApiText(e.target.value)}
-              />
-            ) : null}
-            <div>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy === "custom"}>
-                {busy === "custom" ? "Validating & Discovering…" : "Register Custom Connector"}
+      {/* App Detail Drawer */}
+      <AppDetailDrawer
+        app={selectedApp}
+        accounts={accounts}
+        projects={projects}
+        bindings={bindings}
+        onClose={() => setSelectedApp(null)}
+        onChanged={reloadWorkspaceState}
+      />
+
+      {/* Catalog & Admin Modal */}
+      <Dialog
+        open={adminOpen}
+        onClose={() => setAdminOpen(false)}
+        title="Catalog Sources, Guardrails & Gateway Diagnostics"
+        width={680}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <strong style={{ fontSize: 13 }}>Catalog Providers</strong>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={refreshingCatalog}
+                onClick={handleRefreshCatalog}
+              >
+                {refreshingCatalog ? "Syncing..." : "Sync All Sources"}
               </button>
             </div>
-          </form>
-
-          {customConnectors.length > 0 ? (
-            <div style={{ display: "grid", gap: 10 }}>
-              {customConnectors.map((c) => (
-                <div key={c.id} className="panel" style={{ padding: 14, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {providers.map((p) => (
+                <div
+                  key={p.id}
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: "var(--radius-md)",
+                    border: "1px solid var(--border)",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    fontSize: 12.5,
+                  }}
+                >
                   <div>
-                    <strong>{c.name}</strong> <span className="badge">{c.kind}</span>
-                    <div className="hint mono" style={{ fontSize: 11.5, marginTop: 4 }}>
-                      {c.endpointUrl} · {c.actions.length} action(s) · v{c.version}
+                    <strong>{p.label}</strong>
+                    <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                      Status: {p.status} · {p.catalogAppCount.toLocaleString()} upstream apps
+                      {p.lastError ? ` · ${p.lastError}` : ""}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={async () => {
-                      await fetch(`/api/connect/custom?id=${encodeURIComponent(c.id)}`, { method: "DELETE" });
-                      await refreshAll();
-                    }}
-                  >
-                    Delete
-                  </button>
+                  <span className="mkt-status-dot" data-state={p.status === "connected" ? "connected" : "ready"}>
+                    {p.configured ? "Active" : "Key needed"}
+                  </span>
                 </div>
               ))}
             </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* TAB 4: PROVIDER BACKENDS */}
-      {tab === "providers" ? (
-        <div style={{ display: "grid", gap: 14 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
-            {providers.map((p) => (
-              <div key={p.id} className="panel" style={{ padding: 16, display: "grid", gap: 8 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong>{p.label}</strong>
-                  <span className={`badge ${STATUS_BADGE[p.status] ?? ""}`}>{p.status}</span>
-                </div>
-                <div className="hint mono" style={{ fontSize: 11.5 }}>
-                  kind={p.kind} · apps={p.catalogAppCount} · actions={p.catalogActionCount}
-                </div>
-                {p.lastError ? <div style={{ color: "var(--danger, #f87171)", fontSize: 12 }}>{p.lastError}</div> : null}
-                {(p.kind === "composio" || p.kind === "nango") && p.configured ? (
-                  <div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={busy === `sync_${p.kind}`}
-                      onClick={() => void syncProvider(p.kind as "composio" | "nango")}
-                    >
-                      {busy === `sync_${p.kind}` ? "Syncing…" : "Sync Live Catalog"}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            ))}
           </div>
 
-          <div className="panel" style={{ padding: 16, display: "grid", gap: 12 }}>
-            <strong>Connect Composio (Free Hobby Tier: $0/mo, 100k calls/mo, 2,000+ Managed OAuth Toolkits)</strong>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <input className="input" type="password" placeholder="Paste Composio API Key (stored AES-256-GCM encrypted)" value={composioKey} onChange={(e) => setComposioKey(e.target.value)} style={{ flex: "1 1 280px" }} />
-              <button type="button" className="btn btn-primary btn-sm" disabled={!composioKey.trim() || busy === "prv_composio"} onClick={() => void configureProvider("composio", composioKey)}>
-                Save &amp; Sync Composio
-              </button>
-            </div>
-          </div>
-
-          <div className="panel" style={{ padding: 16, display: "grid", gap: 12 }}>
-            <strong>Connect Nango (Cloud or Self-Hosted · 1,800+ APIs)</strong>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <input className="input" placeholder="Nango Host URL" value={nangoHost} onChange={(e) => setNangoHost(e.target.value)} style={{ flex: "1 1 200px" }} />
-              <input className="input" type="password" placeholder="Paste Nango Secret Key (stored AES-256-GCM encrypted)" value={nangoKey} onChange={(e) => setNangoKey(e.target.value)} style={{ flex: "1 1 240px" }} />
-              <button type="button" className="btn btn-primary btn-sm" disabled={!nangoKey.trim() || busy === "prv_nango"} onClick={() => void configureProvider("nango", nangoKey, nangoHost)}>
-                Save &amp; Sync Nango
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {/* TAB 5: ACTIVITY & WEBHOOKS */}
-      {tab === "activity" ? (
-        <div style={{ display: "grid", gap: 16 }}>
-          <div className="panel" style={{ padding: 16, display: "grid", gap: 10 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong>Recent Tool Executions ({executions.length})</strong>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadActivity()}>Refresh</button>
-            </div>
-            {executions.length === 0 ? (
-              <p className="hint" style={{ fontSize: 12.5 }}>No external tool executions recorded yet.</p>
-            ) : (
-              <div style={{ display: "grid", gap: 6 }}>
-                {executions.map((ex) => (
-                  <div key={ex.id} style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, fontSize: 12, padding: "6px 0", borderTop: "1px solid var(--border-subtle, #27272a)" }}>
-                    <span>
-                      <strong>{ex.appSlug}.{ex.actionName}</strong> · <span className="hint">{ex.assistantName}</span>
-                    </span>
-                    <span className="mono hint">
-                      {ex.status} · unrift={ex.unriftOverheadMs}ms · ext={ex.externalLatencyMs}ms
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="panel" style={{ padding: 16, display: "grid", gap: 10 }}>
-            <strong>Incoming Webhook Events ({webhooks.length})</strong>
-            <p className="hint mono" style={{ fontSize: 11.5 }}>
-              Endpoint pattern: POST /api/connect/webhooks/&lt;app-slug&gt; (HMAC-SHA256 verified + delivery-ID deduplicated)
-            </p>
-            {webhooks.length === 0 ? (
-              <p className="hint" style={{ fontSize: 12.5 }}>No incoming webhook events received yet.</p>
-            ) : (
-              <div style={{ display: "grid", gap: 6 }}>
-                {webhooks.map((w) => (
-                  <div key={w.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "6px 0", borderTop: "1px solid var(--border-subtle, #27272a)" }}>
-                    <span><strong>{w.connectorSlug}</strong> · {w.eventType} ({w.deliveryId})</span>
-                    <span className="mono hint">{w.verified ? "HMAC verified" : "unsigned"} · {w.status}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      ) : null}
-
-      {/* TAB 6: WORKSPACE ACCESS POLICY */}
-      {tab === "policy" ? (
-        <div className="panel" style={{ padding: 18, display: "grid", gap: 14, maxWidth: 680 }}>
-          <strong>Workspace Integration Access Policy</strong>
-          <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, cursor: "pointer" }}>
-            <div>
-              <div style={{ fontWeight: 500 }}>Automatically make connected applications available to all authorized UNRIFT assistants</div>
-              <div className="hint" style={{ fontSize: 12 }}>
-                Connect an app once — Codex, Claude, Antigravity, ChatGPT, and autonomous agents inherit permitted access automatically without re-authenticating.
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={policy.autoShareWithAssistants}
-              onChange={(e) => void savePolicy({ autoShareWithAssistants: e.target.checked })}
-            />
-          </label>
-
-          <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, cursor: "pointer" }}>
-            <div>
-              <div style={{ fontWeight: 500 }}>Require explicit confirmation for destructive actions</div>
-              <div className="hint" style={{ fontSize: 12 }}>
-                Blocks irreversible delete/remove/purge actions unless explicitly confirmed.
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={policy.requireApprovalForDestructive}
-              onChange={(e) => void savePolicy({ requireApprovalForDestructive: e.target.checked })}
-            />
-          </label>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            <div>
-              <label className="hint" style={{ fontSize: 12 }}>Max executions / minute</label>
-              <input
-                type="number"
-                className="input"
-                value={policy.maxExecutionsPerMinute}
-                onChange={(e) => setPolicy({ ...policy, maxExecutionsPerMinute: Number(e.target.value) })}
-                onBlur={() => void savePolicy({ maxExecutionsPerMinute: policy.maxExecutionsPerMinute })}
-              />
-            </div>
-            <div>
-              <label className="hint" style={{ fontSize: 12 }}>Monthly execution budget</label>
-              <input
-                type="number"
-                className="input"
-                value={policy.monthlyExecutionBudget}
-                onChange={(e) => setPolicy({ ...policy, monthlyExecutionBudget: Number(e.target.value) })}
-                onBlur={() => void savePolicy({ monthlyExecutionBudget: policy.monthlyExecutionBudget })}
-              />
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {/* TAB 7: GATEWAY TESTER (PRESERVED) */}
-      {tab === "gateway" ? <GatewayTesterClient capabilities={capabilities} /> : null}
-
-      {/* CONNECT ACCOUNT MODAL */}
-      {connectingApp ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.65)",
-            display: "grid",
-            placeItems: "center",
-            zIndex: 60,
-            padding: 16,
-          }}
-        >
-          <form onSubmit={(e) => void submitConnect(e)} className="panel" style={{ width: "100%", maxWidth: 480, padding: 20, display: "grid", gap: 12 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong style={{ fontSize: 16 }}>Connect {connectingApp.name}</strong>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConnectingApp(null)}>Close</button>
-            </div>
-            {connectingApp.requiresCustomOAuthNote ? (
-              <p className="hint" style={{ fontSize: 12 }}>{connectingApp.requiresCustomOAuthNote}</p>
-            ) : null}
-
-            <div style={{ display: "grid", gap: 4 }}>
-              <label className="hint" style={{ fontSize: 12 }}>Account label (supports multiple accounts, e.g. Personal vs Work)</label>
-              <input className="input" required value={connLabel} onChange={(e) => setConnLabel(e.target.value)} />
-            </div>
-
-            <div style={{ display: "grid", gap: 4 }}>
-              <label className="hint" style={{ fontSize: 12 }}>Account identifier (optional email / username for display)</label>
-              <input className="input" placeholder="e.g. dollan9 or work@company.com" value={connIdentifier} onChange={(e) => setConnIdentifier(e.target.value)} />
-            </div>
-
-            <div style={{ display: "grid", gap: 4 }}>
-              <label className="hint" style={{ fontSize: 12 }}>Authentication method</label>
-              <select className="input" value={connAuthMethod} onChange={(e) => setConnAuthMethod(e.target.value as ConnectAuthMethod)}>
-                {connectingApp.authMethods.map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
+          <form
+            onSubmit={handleSaveProvider}
+            style={{
+              padding: 12,
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+            }}
+          >
+            <strong style={{ fontSize: 13 }}>Connect Optional Managed Provider API Key</strong>
+            <div style={{ display: "grid", gridTemplateColumns: "140px 1fr auto", gap: 8 }}>
+              <select
+                value={providerKindInput}
+                onChange={(e) => setProviderKindInput(e.target.value as "composio" | "nango")}
+              >
+                <option value="composio">Composio</option>
+                <option value="nango">Nango Cloud</option>
               </select>
-            </div>
-
-            {connAuthMethod !== "composio_managed" && connAuthMethod !== "nango_managed" && connAuthMethod !== "none" ? (
-              <div style={{ display: "grid", gap: 4 }}>
-                <label className="hint" style={{ fontSize: 12 }}>API Key / Personal Access Token / Bearer Token (encrypted AES-256-GCM)</label>
-                <input className="input" type="password" required placeholder="Paste secret credential…" value={connToken} onChange={(e) => setConnToken(e.target.value)} />
-              </div>
-            ) : null}
-
-            {connectingApp.remoteMcpUrl || connectingApp.providerKind === "remote_mcp" || connectingApp.providerKind === "custom_http" ? (
-              <div style={{ display: "grid", gap: 4 }}>
-                <label className="hint" style={{ fontSize: 12 }}>Endpoint URL</label>
-                <input className="input mono" value={connEndpoint} onChange={(e) => setConnEndpoint(e.target.value)} />
-              </div>
-            ) : null}
-
-            <div style={{ display: "grid", gap: 4 }}>
-              <label className="hint" style={{ fontSize: 12 }}>AI Assistant Access</label>
-              <select className="input" value={connAccessMode} onChange={(e) => setConnAccessMode(e.target.value as ConnectAccessMode)}>
-                <option value="all_assistants">All authorized workspace assistants</option>
-                <option value="read_only">Read-only for AI assistants</option>
-                <option value="selected_projects">Selected projects only</option>
-                <option value="disabled">Owner only (paused for AI)</option>
-              </select>
-            </div>
-
-            {connAuthMethod !== "composio_managed" && connAuthMethod !== "nango_managed" ? (
-              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
-                <input type="checkbox" checked={connVerify} onChange={(e) => setConnVerify(e.target.checked)} />
-                Verify live connection immediately before marking Connected
-              </label>
-            ) : null}
-
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConnectingApp(null)}>Cancel</button>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy === "connect"}>
-                {busy === "connect" ? "Connecting…" : connAuthMethod.includes("managed") ? "Continue to OAuth" : "Connect Account"}
+              <input
+                type="password"
+                value={providerKeyInput}
+                onChange={(e) => setProviderKeyInput(e.target.value)}
+                placeholder="Paste provider API key"
+                required
+              />
+              <button type="submit" className="btn btn-secondary btn-sm" disabled={savingProvider}>
+                {savingProvider ? "Saving..." : "Save & Sync"}
               </button>
             </div>
           </form>
+
+          <div
+            style={{
+              padding: 12,
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <strong style={{ fontSize: 13 }}>Workspace Assistant Guardrails</strong>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+              <input
+                type="checkbox"
+                checked={policy.autoShareWithAssistants}
+                onChange={(e) => handlePolicyPatch({ autoShareWithAssistants: e.target.checked })}
+              />
+              Automatically make newly connected accounts discoverable to authorized assistants
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+              <input
+                type="checkbox"
+                checked={policy.requireApprovalForDestructive}
+                onChange={(e) => handlePolicyPatch({ requireApprovalForDestructive: e.target.checked })}
+              />
+              Require explicit approval before executing destructive actions
+            </label>
+          </div>
+
+          <form
+            onSubmit={handleRunGatewayTest}
+            style={{
+              padding: 12,
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <strong style={{ fontSize: 13 }}>Gateway Action Tester</strong>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 8 }}>
+              <input
+                value={testActionId}
+                onChange={(e) => setTestActionId(e.target.value)}
+                placeholder="Action ID (e.g. github:list_repos)"
+              />
+              <button type="submit" className="btn btn-secondary btn-sm" disabled={testingGateway}>
+                {testingGateway ? "Running..." : "Execute"}
+              </button>
+            </div>
+            <input
+              value={testArgsJson}
+              onChange={(e) => setTestArgsJson(e.target.value)}
+              placeholder='JSON args e.g. {"owner":"dollan9"}'
+              style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}
+            />
+            {testResult ? (
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 10,
+                  borderRadius: "var(--radius-sm)",
+                  background: "var(--bg-subtle)",
+                  fontSize: 11.5,
+                  maxHeight: 160,
+                  overflow: "auto",
+                }}
+              >
+                {testResult}
+              </pre>
+            ) : null}
+          </form>
         </div>
-      ) : null}
-    </div>
+      </Dialog>
+    </>
   );
 }

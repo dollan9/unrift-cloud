@@ -1,6 +1,8 @@
 export type ConnectProviderKind =
   | "native"
   | "remote_mcp"
+  | "apis_guru"
+  | "nango_oss"
   | "composio"
   | "nango"
   | "custom_http"
@@ -104,6 +106,7 @@ export interface ConnectCatalogApp {
   category: ConnectCategory;
   categories: ConnectCategory[];
   providerKind: ConnectProviderKind;
+  sources?: string[];
   maintenanceClass: ConnectMaintenanceClass;
   authMethods: ConnectAuthMethod[];
   managedAuthAvailable: boolean;
@@ -112,6 +115,9 @@ export interface ConnectCatalogApp {
   docsUrl?: string | null;
   apiBaseUrl?: string | null;
   remoteMcpUrl?: string | null;
+  openapiSpecUrl?: string | null;
+  popularityScore?: number;
+  metadata?: Record<string, unknown>;
   actionCount: number;
   actions: ConnectActionDefinition[];
   recommended?: boolean;

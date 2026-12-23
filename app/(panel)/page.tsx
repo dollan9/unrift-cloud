@@ -37,7 +37,7 @@ export default async function HomePage() {
         const adapter = getAdapter();
         const healthRes = await swrFetch("adapter:health", () => adapter.health(), {
           ttlMs: 30_000,
-          coldTimeoutMs: 1200,
+          coldTimeoutMs: 2500,
         });
         const health = healthRes.value;
         if (!health || health.status !== "connected") {
@@ -45,7 +45,7 @@ export default async function HomePage() {
         }
         const ovRes = await swrFetch(`adapter:overview:${today}`, () => adapter.getOverview(today), {
           ttlMs: 60_000,
-          coldTimeoutMs: 1200,
+          coldTimeoutMs: 2500,
         });
         return { health, overview: ovRes.value, error: ovRes.error };
       })(),
@@ -88,13 +88,15 @@ export default async function HomePage() {
       </PageHeader>
 
       <div className="page-body">
-        {adapterData.error ? (
+        {adapterData.error &&
+        !adapterData.error.toLowerCase().includes("timed out") &&
+        !adapterData.error.toLowerCase().includes("warming") ? (
           <div className="ws-banner" role="status">
             <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
               <Icon name="alert" size={15} />
               <div>
-                <strong>Upstream storage overview degraded:</strong> {adapterData.error}. Workspace,
-                projects, tasks, knowledge, and continuity remain fully available.
+                <strong>Desktop bridge notice:</strong> {adapterData.error}. Workspace,
+                projects, tasks, knowledge, and continuity remain fully available in Cloud.
               </div>
             </div>
             <Link href="/settings#connection" className="btn btn-secondary btn-sm">

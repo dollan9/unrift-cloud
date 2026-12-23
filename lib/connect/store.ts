@@ -1,9 +1,15 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { NATIVE_CONNECT_CATALOG } from "@/lib/connect/catalog-native";
 import { decryptCredentials, encryptCredentials } from "@/lib/connect/crypto";
-import { composioFetchCatalog } from "@/lib/connect/providers/composio";
+import { safeExternalFetch } from "@/lib/connect/ssrf";
 import { parseOpenApiSpecToActions } from "@/lib/connect/providers/custom-http";
+import { composioFetchCatalog, composioFetchToolkitActions } from "@/lib/connect/providers/composio";
 import { nangoFetchIntegrations } from "@/lib/connect/providers/nango";
+import {
+  fetchApisGuruCatalog,
+  fetchNangoOpenSourceProviders,
+  fetchOfficialMcpRegistryCatalog,
+} from "@/lib/connect/providers/public-registries";
 import { remoteMcpDiscoverTools } from "@/lib/connect/providers/remote-mcp";
 import { assertSafeExternalUrl } from "@/lib/connect/ssrf";
 import type {
@@ -68,7 +74,7 @@ function createInitialMemoryState(): MemoryState {
         id: "prv_native",
         workspaceId: DEFAULT_WS,
         kind: "native",
-        label: "UNRIFT Native Official APIs",
+        label: "UNRIFT Official Verified APIs",
         baseUrl: null,
         encryptedConfig: null,
         enabled: true,
@@ -87,14 +93,52 @@ function createInitialMemoryState(): MemoryState {
         id: "prv_remote_mcp",
         workspaceId: DEFAULT_WS,
         kind: "remote_mcp",
-        label: "Official & Custom Remote MCP (Streamable HTTP)",
-        baseUrl: null,
+        label: "Official MCP Registry (registry.modelcontextprotocol.io)",
+        baseUrl: "https://registry.modelcontextprotocol.io/v0.1/servers",
         encryptedConfig: null,
         enabled: true,
         status: "connected",
         configured: true,
-        lastSyncedAt: now,
+        lastSyncedAt: null,
         catalogAppCount: NATIVE_CONNECT_CATALOG.filter((a) => Boolean(a.remoteMcpUrl)).length,
+        catalogActionCount: 0,
+        lastError: null,
+        updatedAt: now,
+      },
+    ],
+    [
+      "prv_apis_guru",
+      {
+        id: "prv_apis_guru",
+        workspaceId: DEFAULT_WS,
+        kind: "apis_guru",
+        label: "OpenAPI Directory (api.apis.guru)",
+        baseUrl: "https://api.apis.guru/v2/list.json",
+        encryptedConfig: null,
+        enabled: true,
+        status: "connected",
+        configured: true,
+        lastSyncedAt: null,
+        catalogAppCount: 0,
+        catalogActionCount: 0,
+        lastError: null,
+        updatedAt: now,
+      },
+    ],
+    [
+      "prv_nango_oss",
+      {
+        id: "prv_nango_oss",
+        workspaceId: DEFAULT_WS,
+        kind: "nango_oss",
+        label: "Nango Open-Source Integration Templates",
+        baseUrl: "https://raw.githubusercontent.com/NangoHQ/nango/master/packages/providers/providers.yaml",
+        encryptedConfig: null,
+        enabled: true,
+        status: "connected",
+        configured: true,
+        lastSyncedAt: null,
+        catalogAppCount: 0,
         catalogActionCount: 0,
         lastError: null,
         updatedAt: now,
@@ -212,6 +256,7 @@ export class ConnectStore {
   readonly mode: "postgres" | "memory";
   private mem: MemoryState;
   private seededPg = false;
+  private publicSyncInFlight: Promise<{ syncedApps: number; providersSynced: string[]; errors: Record<string, string> }> | null = null;
 
   constructor(forceMemory = false) {
     this.mode = !forceMemory && isPostgresConfigured() ? "postgres" : "memory";
@@ -222,10 +267,12 @@ export class ConnectStore {
     if (this.mode !== "postgres" || this.seededPg) return;
     const now = new Date().toISOString();
     const defaults: Array<[string, ConnectProviderKind, string, string | null, string, number, number]> = [
-      ["prv_native", "native", "UNRIFT Native Official APIs", null, "connected", NATIVE_CONNECT_CATALOG.length, NATIVE_CONNECT_CATALOG.reduce((s, a) => s + a.actions.length, 0)],
-      ["prv_remote_mcp", "remote_mcp", "Official & Custom Remote MCP (Streamable HTTP)", null, "connected", NATIVE_CONNECT_CATALOG.filter((a) => Boolean(a.remoteMcpUrl)).length, 0],
+      ["prv_native", "native", "UNRIFT Official Verified APIs", null, "connected", NATIVE_CONNECT_CATALOG.length, NATIVE_CONNECT_CATALOG.reduce((s, a) => s + a.actions.length, 0)],
+      ["prv_remote_mcp", "remote_mcp", "Official MCP Registry (registry.modelcontextprotocol.io)", "https://registry.modelcontextprotocol.io/v0.1/servers", "connected", NATIVE_CONNECT_CATALOG.filter((a) => Boolean(a.remoteMcpUrl)).length, 0],
+      ["prv_apis_guru", "apis_guru", "OpenAPI Directory (api.apis.guru)", "https://api.apis.guru/v2/list.json", "connected", 0, 0],
+      ["prv_nango_oss", "nango_oss", "Nango Open-Source Integration Templates", "https://raw.githubusercontent.com/NangoHQ/nango/master/packages/providers/providers.yaml", "connected", 0, 0],
       ["prv_composio", "composio", "Composio (Managed OAuth · 2,000+ Toolkits)", "https://backend.composio.dev/api/v3", process.env.COMPOSIO_API_KEY?.trim() ? "connected" : "unconfigured", 0, 0],
-      ["prv_nango", "nango", "Nango (Managed & Self-Hosted OAuth · 1,800+ APIs)", process.env.NANGO_HOST?.trim() || "https://api.nango.dev", process.env.NANGO_SECRET_KEY?.trim() ? "connected" : "unconfigured", 0, 0],
+      ["prv_nango", "nango", "Nango Cloud (Managed OAuth · 1,800+ APIs)", process.env.NANGO_HOST?.trim() || "https://api.nango.dev", process.env.NANGO_SECRET_KEY?.trim() ? "connected" : "unconfigured", 0, 0],
     ];
     for (const [id, kind, label, baseUrl, status, appCount, actionCount] of defaults) {
       await pgQuery(
@@ -236,6 +283,8 @@ export class ConnectStore {
       );
     }
     this.seededPg = true;
+    // Always ensure baseline native verified apps exist in connect_catalog_cache (fast batched upsert).
+    await this.upsertCatalogApps(NATIVE_CONNECT_CATALOG);
   }
 
   // ── Policy ────────────────────────────────────────────────────────────────
@@ -323,7 +372,13 @@ export class ConnectStore {
       const envReady =
         (kind === "composio" && Boolean(process.env.COMPOSIO_API_KEY?.trim())) ||
         (kind === "nango" && Boolean(process.env.NANGO_SECRET_KEY?.trim()));
-      const configured = kind === "native" || kind === "remote_mcp" || Boolean(r.encrypted_config) || envReady;
+      const configured =
+        kind === "native" ||
+        kind === "remote_mcp" ||
+        kind === "apis_guru" ||
+        kind === "nango_oss" ||
+        Boolean(r.encrypted_config) ||
+        envReady;
       return {
         id: String(r.id),
         workspaceId: String(r.workspace_id),
@@ -413,7 +468,226 @@ export class ConnectStore {
     return list.find((p) => p.id === id)!;
   }
 
-  async syncProviderCatalog(kind: "composio" | "nango"): Promise<{ syncedApps: number; totalUpstream: number }> {
+  private mergeAppRecords(a: ConnectCatalogApp, b: ConnectCatalogApp): ConnectCatalogApp {
+    const pick = <T,>(x: T | null | undefined, y: T | null | undefined): T | null =>
+      x !== undefined && x !== null && String(x) !== "" ? x : (y ?? null);
+
+    // Prefer native logoUrl if it is local /brands/*.svg, else keep existing or take non-null HTTPS logo
+    const logoUrl =
+      a.logoUrl?.startsWith("/brands/")
+        ? a.logoUrl
+        : b.logoUrl?.startsWith("/brands/")
+          ? b.logoUrl
+          : pick(a.logoUrl, b.logoUrl);
+
+    const sources = Array.from(
+      new Set<ConnectProviderKind>([
+        ...((a.sources ?? [a.providerKind]) as ConnectProviderKind[]),
+        ...((b.sources ?? [b.providerKind]) as ConnectProviderKind[]),
+      ]),
+    );
+
+    const categories = Array.from(
+      new Set<ConnectCategory>([...(a.categories ?? [a.category]), ...(b.categories ?? [b.category])]),
+    );
+
+    const authMethods = Array.from(
+      new Set<ConnectAuthMethod>([...a.authMethods, ...b.authMethods]),
+    );
+
+    // Merge unique actions by action name (native actions win on collision)
+    const actionMap = new Map<string, ConnectActionDefinition>();
+    for (const act of b.actions ?? []) actionMap.set(act.name, act);
+    for (const act of a.actions ?? []) actionMap.set(act.name, act);
+    const mergedActions = [...actionMap.values()];
+
+    const primaryIsNative = a.providerKind === "native";
+    const base = primaryIsNative ? a : b.providerKind === "native" ? b : a;
+
+    return {
+      ...base,
+      description:
+        base.description && base.description.length >= (b.description?.length ?? 0)
+          ? base.description
+          : pick(a.description, b.description) ?? "",
+      category: base.category,
+      categories,
+      providerKind: base.providerKind,
+      sources,
+      maintenanceClass:
+        a.maintenanceClass === "official_provider" || b.maintenanceClass === "official_provider"
+          ? "official_provider"
+          : base.maintenanceClass,
+      authMethods,
+      managedAuthAvailable: a.managedAuthAvailable || b.managedAuthAvailable,
+      recommended: Boolean(a.recommended || b.recommended),
+      logoUrl,
+      docsUrl: pick(a.docsUrl, b.docsUrl),
+      apiBaseUrl: pick(a.apiBaseUrl, b.apiBaseUrl),
+      remoteMcpUrl: pick(a.remoteMcpUrl, b.remoteMcpUrl),
+      openapiSpecUrl: pick(a.openapiSpecUrl, b.openapiSpecUrl),
+      popularityScore: Math.max(a.popularityScore ?? 0, b.popularityScore ?? 0),
+      metadata: {
+        ...(b.metadata ?? {}),
+        ...(a.metadata ?? {}),
+        upstreamSources: sources,
+        openapiSpecUrl: pick(a.openapiSpecUrl, b.openapiSpecUrl),
+      },
+      actionCount: Math.max(a.actionCount ?? 0, b.actionCount ?? 0, mergedActions.length),
+      actions: mergedActions,
+      updatedAt: b.updatedAt > a.updatedAt ? b.updatedAt : a.updatedAt,
+    };
+  }
+
+  private mapPgCatalogRow(r: Record<string, unknown>): ConnectCatalogApp {
+    const meta = (r.metadata && typeof r.metadata === "object" ? r.metadata : {}) as Record<string, unknown>;
+    const actions = Array.isArray(r.actions_json) ? (r.actions_json as ConnectActionDefinition[]) : [];
+    const providerKind = r.provider_kind as ConnectProviderKind;
+    const rawSources = Array.isArray(meta.upstreamSources)
+      ? (meta.upstreamSources as ConnectProviderKind[])
+      : [providerKind];
+    return {
+      slug: String(r.slug),
+      name: String(r.name),
+      description: String(r.description ?? ""),
+      category: r.category as ConnectCategory,
+      categories: Array.isArray(r.categories) ? (r.categories as ConnectCategory[]) : [r.category as ConnectCategory],
+      providerKind,
+      sources: rawSources,
+      maintenanceClass: r.maintenance_class as ConnectCatalogApp["maintenanceClass"],
+      authMethods: Array.isArray(r.auth_methods) ? (r.auth_methods as ConnectAuthMethod[]) : ["oauth2"],
+      managedAuthAvailable: Boolean(r.managed_auth_available),
+      recommended: Number(r.popularity_score ?? 0) >= 85 || providerKind === "native",
+      logoUrl: (r.logo_url as string | null) ?? null,
+      docsUrl: (r.docs_url as string | null) ?? null,
+      apiBaseUrl: (r.api_base_url as string | null) ?? null,
+      remoteMcpUrl: (r.remote_mcp_url as string | null) ?? null,
+      openapiSpecUrl: typeof meta.openapiSpecUrl === "string" ? meta.openapiSpecUrl : null,
+      popularityScore: Number(r.popularity_score ?? 0),
+      metadata: meta,
+      actionCount: Math.max(Number(r.action_count ?? 0), actions.length),
+      actions,
+      updatedAt: toIso(r.updated_at as Date | string) ?? new Date().toISOString(),
+    };
+  }
+
+  async syncPublicRegistries(options?: {
+    sources?: Array<"remote_mcp" | "apis_guru" | "nango_oss">;
+  }): Promise<{ syncedApps: number; providersSynced: string[]; errors: Record<string, string> }> {
+    if (this.publicSyncInFlight) {
+      return this.publicSyncInFlight;
+    }
+
+    const run = async () => {
+      const requested = options?.sources ?? ["remote_mcp", "apis_guru", "nango_oss"];
+      const errors: Record<string, string> = {};
+      const providersSynced: string[] = [];
+      const collected: ConnectCatalogApp[] = [...NATIVE_CONNECT_CATALOG];
+
+      const tasks: Array<
+        Promise<{
+          kind: "remote_mcp" | "apis_guru" | "nango_oss";
+          labelId: string;
+          apps: ConnectCatalogApp[];
+          totalUpstream: number;
+        }>
+      > = [];
+
+      if (requested.includes("remote_mcp")) {
+        tasks.push(
+          fetchOfficialMcpRegistryCatalog(25).then((res) => ({
+            kind: "remote_mcp" as const,
+            labelId: "prv_remote_mcp",
+            apps: res.apps,
+            totalUpstream: res.totalUpstream,
+          })),
+        );
+      }
+      if (requested.includes("apis_guru")) {
+        tasks.push(
+          fetchApisGuruCatalog().then((res) => ({
+            kind: "apis_guru" as const,
+            labelId: "prv_apis_guru",
+            apps: res.apps,
+            totalUpstream: res.totalUpstream,
+          })),
+        );
+      }
+      if (requested.includes("nango_oss")) {
+        tasks.push(
+          fetchNangoOpenSourceProviders().then((res) => ({
+            kind: "nango_oss" as const,
+            labelId: "prv_nango_oss",
+            apps: res.apps,
+            totalUpstream: res.totalUpstream,
+          })),
+        );
+      }
+
+      const settled = await Promise.allSettled(tasks);
+      for (let i = 0; i < settled.length; i++) {
+        const res = settled[i]!;
+        const fallbackKind = requested[i] ?? "remote_mcp";
+        if (res.status === "fulfilled") {
+          const { kind, labelId, apps, totalUpstream } = res.value;
+          collected.push(...apps);
+          providersSynced.push(kind);
+          const totalActions = apps.reduce((s, a) => s + a.actionCount, 0);
+          if (this.mode === "memory") {
+            const p = this.mem.providers.get(labelId);
+            if (p) {
+              p.status = "connected";
+              p.lastSyncedAt = new Date().toISOString();
+              p.catalogAppCount = totalUpstream;
+              p.catalogActionCount = totalActions;
+              p.lastError = null;
+            }
+          } else {
+            await pgQuery(
+              `UPDATE connect_providers
+               SET status = 'connected', last_synced_at = NOW(), catalog_app_count = $3,
+                   catalog_action_count = $4, last_error = NULL, updated_at = NOW()
+               WHERE id = $1 AND workspace_id = $2`,
+              [labelId, DEFAULT_WS, totalUpstream, totalActions],
+            );
+          }
+        } else {
+          const msg = redactSecrets(res.reason instanceof Error ? res.reason.message : "Sync failed");
+          errors[fallbackKind] = msg;
+          const labelId = `prv_${fallbackKind}`;
+          if (this.mode !== "memory") {
+            await pgQuery(
+              `UPDATE connect_providers SET status = 'degraded', last_error = $3, updated_at = NOW()
+               WHERE id = $1 AND workspace_id = $2`,
+              [labelId, DEFAULT_WS, msg],
+            ).catch(() => {});
+          }
+        }
+      }
+
+      await this.upsertCatalogApps(collected);
+      return { syncedApps: collected.length, providersSynced, errors };
+    };
+
+    this.publicSyncInFlight = run().finally(() => {
+      this.publicSyncInFlight = null;
+    });
+    return this.publicSyncInFlight;
+  }
+
+  async syncProviderCatalog(
+    kind: "remote_mcp" | "apis_guru" | "nango_oss" | "composio" | "nango",
+  ): Promise<{ syncedApps: number; totalUpstream: number }> {
+    if (kind === "remote_mcp" || kind === "apis_guru" || kind === "nango_oss") {
+      const res = await this.syncPublicRegistries({ sources: [kind] });
+      const providers = await this.listProviders();
+      const target = providers.find((p) => p.kind === kind);
+      return {
+        syncedApps: res.syncedApps,
+        totalUpstream: target?.catalogAppCount ?? res.syncedApps,
+      };
+    }
+
     const secret = await this.getProviderSecret(kind);
     if (!secret) {
       throw new WorkspaceError("VALIDATION", `${kind} API key is not configured`, 400);
@@ -423,7 +697,7 @@ export class ConnectStore {
       let apps: ConnectCatalogApp[] = [];
       let totalUpstream = 0;
       if (kind === "composio") {
-        const res = await composioFetchCatalog({ apiKey: secret.apiKey, baseUrl: secret.baseUrl }, 500);
+        const res = await composioFetchCatalog({ apiKey: secret.apiKey, baseUrl: secret.baseUrl }, 1000);
         apps = res.apps;
         totalUpstream = res.totalUpstream;
       } else {
@@ -472,52 +746,157 @@ export class ConnectStore {
   }
 
   private async upsertCatalogApps(apps: ConnectCatalogApp[]): Promise<void> {
+    if (apps.length === 0) return;
+
+    // Deduplicate incoming batch by slug first so PG ON CONFLICT never hits the same key twice in one UNNEST statement
+    const deduped = new Map<string, ConnectCatalogApp>();
+    for (const rawApp of apps) {
+      const slug = rawApp.slug.trim().toLowerCase();
+      if (!slug) continue;
+      const app: ConnectCatalogApp = {
+        ...rawApp,
+        slug,
+        sources: rawApp.sources?.length ? rawApp.sources : [rawApp.providerKind],
+        metadata: {
+          ...(rawApp.metadata ?? {}),
+          openapiSpecUrl: rawApp.openapiSpecUrl ?? (rawApp.metadata?.openapiSpecUrl as string | null) ?? null,
+          upstreamSources: rawApp.sources?.length ? rawApp.sources : [rawApp.providerKind],
+        },
+      };
+      const existing = deduped.get(slug);
+      deduped.set(slug, existing ? this.mergeAppRecords(existing, app) : app);
+    }
+
+    const list = [...deduped.values()];
+
     if (this.mode === "memory") {
-      for (const app of apps) {
+      for (const app of list) {
         const existing = this.mem.catalog.get(app.slug);
-        if (existing && existing.providerKind === "native") {
-          // Merge managed auth availability without overwriting native official actions
-          existing.managedAuthAvailable = existing.managedAuthAvailable || app.managedAuthAvailable;
-          existing.actionCount = Math.max(existing.actionCount, app.actionCount);
-          if (app.logoUrl && !existing.logoUrl) existing.logoUrl = app.logoUrl;
-        } else {
-          this.mem.catalog.set(app.slug, app);
-        }
+        this.mem.catalog.set(app.slug, existing ? this.mergeAppRecords(existing, app) : app);
       }
       return;
     }
-    for (const app of apps) {
-      const searchText = `${app.slug} ${app.name} ${app.description} ${app.categories.join(" ")}`.slice(0, 4000);
+
+    const CHUNK = 300;
+    for (let i = 0; i < list.length; i += CHUNK) {
+      const chunk = list.slice(i, i + CHUNK);
+      const slugs: string[] = [];
+      const providerKinds: string[] = [];
+      const names: string[] = [];
+      const descriptions: string[] = [];
+      const categories: string[] = [];
+      const categoriesJson: string[] = [];
+      const maintenanceClasses: string[] = [];
+      const authMethodsJson: string[] = [];
+      const managedFlags: boolean[] = [];
+      const logoUrls: Array<string | null> = [];
+      const docsUrls: Array<string | null> = [];
+      const remoteMcpUrls: Array<string | null> = [];
+      const apiBaseUrls: Array<string | null> = [];
+      const actionCounts: number[] = [];
+      const actionsJson: string[] = [];
+      const popularityScores: number[] = [];
+      const metadataJson: string[] = [];
+      const searchTexts: string[] = [];
+
+      for (const app of chunk) {
+        slugs.push(app.slug);
+        providerKinds.push(app.providerKind);
+        names.push(app.name.slice(0, 160));
+        descriptions.push((app.description ?? "").slice(0, 1200));
+        categories.push(app.category);
+        categoriesJson.push(JSON.stringify(app.categories));
+        maintenanceClasses.push(app.maintenanceClass);
+        authMethodsJson.push(JSON.stringify(app.authMethods));
+        managedFlags.push(Boolean(app.managedAuthAvailable));
+        logoUrls.push(app.logoUrl ?? null);
+        docsUrls.push(app.docsUrl ?? null);
+        remoteMcpUrls.push(app.remoteMcpUrl ?? null);
+        apiBaseUrls.push(app.apiBaseUrl ?? null);
+        actionCounts.push(Math.max(app.actionCount, app.actions.length));
+        actionsJson.push(JSON.stringify(app.actions));
+        popularityScores.push(
+          app.popularityScore ?? (app.providerKind === "native" ? 100 : app.recommended ? 85 : 50),
+        );
+        metadataJson.push(JSON.stringify(app.metadata ?? {}));
+        searchTexts.push(
+          `${app.slug} ${app.name} ${app.description ?? ""} ${app.categories.join(" ")} ${app.actions.map((a) => `${a.name} ${a.title}`).join(" ")}`.slice(
+            0,
+            4000,
+          ),
+        );
+      }
+
       await pgQuery(
         `INSERT INTO connect_catalog_cache (
            slug, workspace_id, provider_kind, name, description, category, categories,
            maintenance_class, auth_methods, managed_auth_available, logo_url, docs_url,
-           remote_mcp_url, action_count, actions_json, search_text, updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10,$11,$12,$13,$14,$15::jsonb,$16,NOW())
+           remote_mcp_url, api_base_url, action_count, actions_json, popularity_score, metadata, search_text, updated_at
+         )
+         SELECT
+           u.slug, $1, u.provider_kind, u.name, u.description, u.category, u.categories::jsonb,
+           u.maintenance_class, u.auth_methods::jsonb, u.managed_auth_available, u.logo_url, u.docs_url,
+           u.remote_mcp_url, u.api_base_url, u.action_count, u.actions_json::jsonb, u.popularity_score, u.metadata::jsonb, u.search_text, NOW()
+         FROM UNNEST(
+           $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
+           $8::text[], $9::text[], $10::boolean[], $11::text[], $12::text[],
+           $13::text[], $14::text[], $15::integer[], $16::text[], $17::integer[], $18::text[], $19::text[]
+         ) AS u(
+           slug, provider_kind, name, description, category, categories,
+           maintenance_class, auth_methods, managed_auth_available, logo_url, docs_url,
+           remote_mcp_url, api_base_url, action_count, actions_json, popularity_score, metadata, search_text
+         )
          ON CONFLICT (slug) DO UPDATE SET
-           description = CASE WHEN EXCLUDED.description <> '' THEN EXCLUDED.description ELSE connect_catalog_cache.description END,
+           provider_kind = CASE
+             WHEN connect_catalog_cache.provider_kind = 'native' THEN 'native'
+             ELSE EXCLUDED.provider_kind
+           END,
+           description = CASE
+             WHEN LENGTH(EXCLUDED.description) > LENGTH(COALESCE(connect_catalog_cache.description, '')) THEN EXCLUDED.description
+             ELSE connect_catalog_cache.description
+           END,
            managed_auth_available = connect_catalog_cache.managed_auth_available OR EXCLUDED.managed_auth_available,
-           logo_url = COALESCE(EXCLUDED.logo_url, connect_catalog_cache.logo_url),
+           logo_url = CASE
+             WHEN connect_catalog_cache.logo_url LIKE '/brands/%' THEN connect_catalog_cache.logo_url
+             WHEN EXCLUDED.logo_url LIKE '/brands/%' THEN EXCLUDED.logo_url
+             ELSE COALESCE(connect_catalog_cache.logo_url, EXCLUDED.logo_url)
+           END,
+           docs_url = COALESCE(connect_catalog_cache.docs_url, EXCLUDED.docs_url),
+           remote_mcp_url = COALESCE(connect_catalog_cache.remote_mcp_url, EXCLUDED.remote_mcp_url),
+           api_base_url = COALESCE(connect_catalog_cache.api_base_url, EXCLUDED.api_base_url),
            action_count = GREATEST(connect_catalog_cache.action_count, EXCLUDED.action_count),
-           search_text = EXCLUDED.search_text,
+           actions_json = CASE
+             WHEN jsonb_array_length(EXCLUDED.actions_json) > jsonb_array_length(COALESCE(connect_catalog_cache.actions_json, '[]'::jsonb))
+               THEN EXCLUDED.actions_json
+             ELSE connect_catalog_cache.actions_json
+           END,
+           popularity_score = GREATEST(connect_catalog_cache.popularity_score, EXCLUDED.popularity_score),
+           metadata = COALESCE(connect_catalog_cache.metadata, '{}'::jsonb) || EXCLUDED.metadata,
+           search_text = CASE
+             WHEN LENGTH(EXCLUDED.search_text) > LENGTH(COALESCE(connect_catalog_cache.search_text, '')) THEN EXCLUDED.search_text
+             ELSE connect_catalog_cache.search_text
+           END,
            updated_at = NOW()`,
         [
-          app.slug,
           DEFAULT_WS,
-          app.providerKind,
-          app.name,
-          app.description,
-          app.category,
-          JSON.stringify(app.categories),
-          app.maintenanceClass,
-          JSON.stringify(app.authMethods),
-          app.managedAuthAvailable,
-          app.logoUrl ?? null,
-          app.docsUrl ?? null,
-          app.remoteMcpUrl ?? null,
-          app.actionCount,
-          JSON.stringify(app.actions),
-          searchText,
+          slugs,
+          providerKinds,
+          names,
+          descriptions,
+          categories,
+          categoriesJson,
+          maintenanceClasses,
+          authMethodsJson,
+          managedFlags,
+          logoUrls,
+          docsUrls,
+          remoteMcpUrls,
+          apiBaseUrls,
+          actionCounts,
+          actionsJson,
+          popularityScores,
+          metadataJson,
+          searchTexts,
         ],
       );
     }
@@ -529,115 +908,322 @@ export class ConnectStore {
     category?: string;
     maintenanceClass?: string;
     providerKind?: string;
+    authMethod?: string;
+    connectedOnly?: boolean;
+    sort?: "recommended" | "actions" | "name";
     limit?: number;
     offset?: number;
-  }): Promise<{ apps: ConnectCatalogApp[]; total: number; counts: { totalApps: number; totalActions: number; managedAuthApps: number } }> {
-    const map = new Map<string, ConnectCatalogApp>();
-    for (const app of NATIVE_CONNECT_CATALOG) {
-      map.set(app.slug, structuredClone(app));
-    }
+  }): Promise<{
+    apps: ConnectCatalogApp[];
+    total: number;
+    counts: {
+      totalApps: number;
+      totalActions: number;
+      managedAuthApps: number;
+      categoryCounts: Record<string, number>;
+      lastCatalogSyncAt: string | null;
+    };
+  }> {
+    const q = (filters?.query ?? "").trim().toLowerCase();
+    const cat = filters?.category && filters.category !== "all" ? filters.category : null;
+    const mc = filters?.maintenanceClass && filters.maintenanceClass !== "all" ? filters.maintenanceClass : null;
+    const pk = filters?.providerKind && filters.providerKind !== "all" ? filters.providerKind : null;
+    const auth = filters?.authMethod && filters.authMethod !== "all" ? filters.authMethod : null;
+    const connectedOnly = Boolean(filters?.connectedOnly);
+    const sort = filters?.sort ?? "recommended";
+    const offset = Math.max(0, filters?.offset ?? 0);
+    const limit = Math.min(200, Math.max(1, filters?.limit ?? 48));
 
-    // Merge cached upstream apps (Composio / Nango)
     if (this.mode === "memory") {
+      const map = new Map<string, ConnectCatalogApp>();
+      for (const app of NATIVE_CONNECT_CATALOG) {
+        map.set(app.slug, structuredClone(app));
+      }
       for (const app of this.mem.catalog.values()) {
-        if (!map.has(app.slug)) map.set(app.slug, structuredClone(app));
+        const existing = map.get(app.slug);
+        map.set(app.slug, existing ? this.mergeAppRecords(existing, app) : structuredClone(app));
       }
-    } else {
-      await this.ensurePgDefaults();
-      const cachedRes = await pgQuery<Record<string, unknown>>(
-        `SELECT * FROM connect_catalog_cache WHERE workspace_id = $1 ORDER BY name ASC LIMIT 2000`,
-        [DEFAULT_WS],
+      for (const c of await this.listCustomConnectors()) {
+        map.set(c.slug, {
+          slug: c.slug,
+          name: c.name,
+          description: c.description || `Custom ${c.kind} integration (${c.endpointUrl})`,
+          category: c.category,
+          categories: [c.category, "custom"],
+          providerKind: c.kind === "remote_mcp" ? "remote_mcp" : c.kind === "local_mcp" ? "local_mcp" : "custom_http",
+          sources: ["custom_http"],
+          maintenanceClass: "custom",
+          authMethods: [c.authMethod],
+          managedAuthAvailable: false,
+          apiBaseUrl: c.endpointUrl,
+          remoteMcpUrl: c.kind === "remote_mcp" ? c.endpointUrl : null,
+          popularityScore: 70,
+          actionCount: c.actions.length,
+          actions: c.actions,
+          updatedAt: c.updatedAt,
+        });
+      }
+      const connectedSlugs = new Set(
+        [...this.mem.accounts.values()].filter((a) => a.status !== "revoked" && a.enabled).map((a) => a.appSlug),
       );
-      for (const r of cachedRes.rows) {
-        const slug = String(r.slug);
-        const existing = map.get(slug);
-        if (existing) {
-          existing.managedAuthAvailable = existing.managedAuthAvailable || Boolean(r.managed_auth_available);
-          existing.actionCount = Math.max(existing.actionCount, Number(r.action_count ?? 0));
-          if (r.logo_url && !existing.logoUrl) existing.logoUrl = String(r.logo_url);
-        } else {
-          map.set(slug, {
-            slug,
-            name: String(r.name),
-            description: String(r.description ?? ""),
-            category: r.category as ConnectCategory,
-            categories: Array.isArray(r.categories) ? (r.categories as ConnectCategory[]) : [r.category as ConnectCategory],
-            providerKind: r.provider_kind as ConnectProviderKind,
-            maintenanceClass: r.maintenance_class as ConnectCatalogApp["maintenanceClass"],
-            authMethods: Array.isArray(r.auth_methods) ? (r.auth_methods as ConnectAuthMethod[]) : ["oauth2"],
-            managedAuthAvailable: Boolean(r.managed_auth_available),
-            logoUrl: (r.logo_url as string | null) ?? null,
-            docsUrl: (r.docs_url as string | null) ?? null,
-            remoteMcpUrl: (r.remote_mcp_url as string | null) ?? null,
-            actionCount: Number(r.action_count ?? 0),
-            actions: Array.isArray(r.actions_json) ? (r.actions_json as ConnectActionDefinition[]) : [],
-            updatedAt: toIso(r.updated_at as Date | string) ?? new Date().toISOString(),
-          });
-        }
+      const all = [...map.values()];
+      const categoryCounts: Record<string, number> = {};
+      for (const app of all) {
+        categoryCounts[app.category] = (categoryCounts[app.category] ?? 0) + 1;
       }
+      const counts = {
+        totalApps: all.length,
+        totalActions: all.reduce((s, a) => s + Math.max(a.actionCount, a.actions.length), 0),
+        managedAuthApps: all.filter((a) => a.managedAuthAvailable).length,
+        categoryCounts,
+        lastCatalogSyncAt: new Date().toISOString(),
+      };
+
+      const filtered = all.filter((app) => {
+        if (cat && app.category !== cat && !app.categories.includes(cat as ConnectCategory)) return false;
+        if (mc && app.maintenanceClass !== mc) return false;
+        if (pk && app.providerKind !== pk && !(app.sources ?? []).includes(pk as ConnectProviderKind)) return false;
+        if (auth && !app.authMethods.includes(auth as ConnectAuthMethod)) return false;
+        if (connectedOnly && !connectedSlugs.has(app.slug)) return false;
+        if (q) {
+          const hay = `${app.slug} ${app.name} ${app.description} ${app.categories.join(" ")} ${app.actions.map((a) => `${a.name} ${a.title}`).join(" ")}`.toLowerCase();
+          return hay.includes(q);
+        }
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        if (sort === "name") return a.name.localeCompare(b.name);
+        if (sort === "actions") {
+          const diff = Math.max(b.actionCount, b.actions.length) - Math.max(a.actionCount, a.actions.length);
+          if (diff !== 0) return diff;
+        }
+        const popDiff = (b.popularityScore ?? 0) - (a.popularityScore ?? 0);
+        if (popDiff !== 0) return popDiff;
+        if (Boolean(b.recommended) !== Boolean(a.recommended)) return b.recommended ? 1 : -1;
+        return a.name.localeCompare(b.name);
+      });
+
+      return { apps: filtered.slice(offset, offset + limit), total: filtered.length, counts };
     }
 
-    // Merge user-defined custom connectors
+    await this.ensurePgDefaults();
+
+    // Auto-populate public catalogs once if cache only has native baseline
+    const aggCheck = await pgQuery<{ total_apps: string }>(
+      `SELECT COUNT(*)::text AS total_apps FROM connect_catalog_cache WHERE workspace_id = $1`,
+      [DEFAULT_WS],
+    );
+    if (Number(aggCheck.rows[0]?.total_apps ?? 0) <= NATIVE_CONNECT_CATALOG.length + 5) {
+      await Promise.race([
+        this.syncPublicRegistries().catch(() => null),
+        new Promise((resolve) => setTimeout(resolve, 9000)),
+      ]);
+    }
+
     const customList = await this.listCustomConnectors();
-    for (const c of customList) {
-      map.set(c.slug, {
+    if (customList.length > 0) {
+      const customCatalogApps: ConnectCatalogApp[] = customList.map((c) => ({
         slug: c.slug,
         name: c.name,
         description: c.description || `Custom ${c.kind} integration (${c.endpointUrl})`,
         category: c.category,
         categories: [c.category, "custom"],
         providerKind: c.kind === "remote_mcp" ? "remote_mcp" : c.kind === "local_mcp" ? "local_mcp" : "custom_http",
+        sources: ["custom_http"],
         maintenanceClass: "custom",
         authMethods: [c.authMethod],
         managedAuthAvailable: false,
         apiBaseUrl: c.endpointUrl,
         remoteMcpUrl: c.kind === "remote_mcp" ? c.endpointUrl : null,
+        popularityScore: 70,
         actionCount: c.actions.length,
         actions: c.actions,
         updatedAt: c.updatedAt,
-      });
+      }));
+      await this.upsertCatalogApps(customCatalogApps);
     }
 
-    const all = [...map.values()];
-    const counts = {
-      totalApps: all.length,
-      totalActions: all.reduce((s, a) => s + Math.max(a.actionCount, a.actions.length), 0),
-      managedAuthApps: all.filter((a) => a.managedAuthAvailable).length,
+    const where: string[] = [`workspace_id = $1`];
+    const params: unknown[] = [DEFAULT_WS];
+    let pIdx = 2;
+
+    if (cat) {
+      where.push(`(category = $${pIdx} OR categories ? $${pIdx})`);
+      params.push(cat);
+      pIdx++;
+    }
+    if (mc) {
+      where.push(`maintenance_class = $${pIdx}`);
+      params.push(mc);
+      pIdx++;
+    }
+    if (pk) {
+      where.push(`(provider_kind = $${pIdx} OR metadata->'upstreamSources' ? $${pIdx})`);
+      params.push(pk);
+      pIdx++;
+    }
+    if (auth) {
+      where.push(`auth_methods ? $${pIdx}`);
+      params.push(auth);
+      pIdx++;
+    }
+    if (connectedOnly) {
+      where.push(
+        `EXISTS (SELECT 1 FROM connect_accounts a WHERE a.workspace_id = $1 AND a.app_slug = connect_catalog_cache.slug AND a.status <> 'revoked' AND a.enabled = TRUE)`,
+      );
+    }
+    if (q) {
+      where.push(
+        `(to_tsvector('simple', search_text) @@ plainto_tsquery('simple', $${pIdx}) OR slug ILIKE $${pIdx + 1} OR name ILIKE $${pIdx + 1} OR search_text ILIKE $${pIdx + 1})`,
+      );
+      params.push(q, `%${q}%`);
+      pIdx += 2;
+    }
+
+    const whereSql = where.join(" AND ");
+    const orderSql =
+      sort === "name"
+        ? `name ASC`
+        : sort === "actions"
+          ? `action_count DESC, popularity_score DESC, name ASC`
+          : `popularity_score DESC, action_count DESC, name ASC`;
+
+    const [rowsRes, countRes, globalStatsRes, catStatsRes, syncRes] = await Promise.all([
+      pgQuery<Record<string, unknown>>(
+        `SELECT * FROM connect_catalog_cache WHERE ${whereSql} ORDER BY ${orderSql} LIMIT $${pIdx} OFFSET $${pIdx + 1}`,
+        [...params, limit, offset],
+      ),
+      pgQuery<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt FROM connect_catalog_cache WHERE ${whereSql}`,
+        params,
+      ),
+      pgQuery<{ total_apps: string; total_actions: string; managed_apps: string }>(
+        `SELECT COUNT(*)::text AS total_apps,
+                COALESCE(SUM(action_count), 0)::text AS total_actions,
+                COUNT(*) FILTER (WHERE managed_auth_available)::text AS managed_apps
+         FROM connect_catalog_cache WHERE workspace_id = $1`,
+        [DEFAULT_WS],
+      ),
+      pgQuery<{ category: string; cnt: string }>(
+        `SELECT category, COUNT(*)::text AS cnt FROM connect_catalog_cache WHERE workspace_id = $1 GROUP BY category`,
+        [DEFAULT_WS],
+      ),
+      pgQuery<{ last_sync: Date | string | null }>(
+        `SELECT MAX(last_synced_at) AS last_sync FROM connect_providers WHERE workspace_id = $1`,
+        [DEFAULT_WS],
+      ),
+    ]);
+
+    const categoryCounts: Record<string, number> = {};
+    for (const cr of catStatsRes.rows) {
+      categoryCounts[cr.category] = Number(cr.cnt ?? 0);
+    }
+
+    const gs = globalStatsRes.rows[0];
+    return {
+      apps: rowsRes.rows.map((r) => this.mapPgCatalogRow(r)),
+      total: Number(countRes.rows[0]?.cnt ?? 0),
+      counts: {
+        totalApps: Number(gs?.total_apps ?? 0),
+        totalActions: Number(gs?.total_actions ?? 0),
+        managedAuthApps: Number(gs?.managed_apps ?? 0),
+        categoryCounts,
+        lastCatalogSyncAt: toIso(syncRes.rows[0]?.last_sync ?? null),
+      },
     };
-
-    const q = (filters?.query ?? "").trim().toLowerCase();
-    const cat = filters?.category && filters.category !== "all" ? filters.category : null;
-    const mc = filters?.maintenanceClass && filters.maintenanceClass !== "all" ? filters.maintenanceClass : null;
-    const pk = filters?.providerKind && filters.providerKind !== "all" ? filters.providerKind : null;
-
-    let filtered = all.filter((app) => {
-      if (cat && app.category !== cat && !app.categories.includes(cat as ConnectCategory)) return false;
-      if (mc && app.maintenanceClass !== mc) return false;
-      if (pk && app.providerKind !== pk) return false;
-      if (q) {
-        const hay = `${app.slug} ${app.name} ${app.description} ${app.categories.join(" ")} ${app.actions.map((a) => `${a.name} ${a.title}`).join(" ")}`.toLowerCase();
-        return hay.includes(q);
-      }
-      return true;
-    });
-
-    filtered.sort((a, b) => {
-      if (Boolean(b.recommended) !== Boolean(a.recommended)) return b.recommended ? 1 : -1;
-      return a.name.localeCompare(b.name);
-    });
-
-    const total = filtered.length;
-    const offset = Math.max(0, filters?.offset ?? 0);
-    const limit = Math.min(200, Math.max(1, filters?.limit ?? 60));
-    filtered = filtered.slice(offset, offset + limit);
-
-    return { apps: filtered, total, counts };
   }
 
   async getCatalogApp(slug: string): Promise<ConnectCatalogApp | null> {
     const clean = slug.trim().toLowerCase();
-    const { apps } = await this.listCatalog({ query: clean, limit: 200 });
-    return apps.find((a) => a.slug === clean) ?? null;
+    if (!clean) return null;
+
+    if (this.mode === "memory") {
+      const custom = (await this.listCustomConnectors()).find((c) => c.slug === clean);
+      if (custom) {
+        return {
+          slug: custom.slug,
+          name: custom.name,
+          description: custom.description || `Custom ${custom.kind} integration (${custom.endpointUrl})`,
+          category: custom.category,
+          categories: [custom.category, "custom"],
+          providerKind: custom.kind === "remote_mcp" ? "remote_mcp" : custom.kind === "local_mcp" ? "local_mcp" : "custom_http",
+          sources: ["custom_http"],
+          maintenanceClass: "custom",
+          authMethods: [custom.authMethod],
+          managedAuthAvailable: false,
+          apiBaseUrl: custom.endpointUrl,
+          remoteMcpUrl: custom.kind === "remote_mcp" ? custom.endpointUrl : null,
+          actionCount: custom.actions.length,
+          actions: custom.actions,
+          updatedAt: custom.updatedAt,
+        };
+      }
+      return this.mem.catalog.get(clean) ?? NATIVE_CONNECT_CATALOG.find((a) => a.slug === clean) ?? null;
+    }
+
+    await this.ensurePgDefaults();
+    const res = await pgQuery<Record<string, unknown>>(
+      `SELECT * FROM connect_catalog_cache WHERE workspace_id = $1 AND slug = $2 LIMIT 1`,
+      [DEFAULT_WS, clean],
+    );
+    if (res.rows[0]) {
+      return this.mapPgCatalogRow(res.rows[0]);
+    }
+    return NATIVE_CONNECT_CATALOG.find((a) => a.slug === clean) ?? null;
+  }
+
+  /**
+   * Returns full app details and lazily discovers actions on-demand from OpenAPI specs,
+   * Remote MCP endpoints, or Composio when the cached row currently has 0 indexed actions.
+   */
+  async getCatalogAppDetail(slug: string): Promise<ConnectCatalogApp | null> {
+    const app = await this.getCatalogApp(slug);
+    if (!app) return null;
+    if (app.actions.length > 0) return app;
+
+    let discovered: ConnectActionDefinition[] = [];
+    const specUrl =
+      app.openapiSpecUrl ??
+      (typeof app.metadata?.openapiSpecUrl === "string" ? app.metadata.openapiSpecUrl : null);
+
+    try {
+      if (specUrl && specUrl.startsWith("https://")) {
+        const res = await safeExternalFetch(specUrl, {
+          method: "GET",
+          headers: { Accept: "application/json", "User-Agent": "UNRIFT-Connect/2.0" },
+          timeoutMs: 8_000,
+        });
+        if (res.ok) {
+          const spec = await res.json().catch(() => null);
+          if (spec && typeof spec === "object") {
+            discovered = parseOpenApiSpecToActions(app.slug, spec as Record<string, unknown>).actions;
+          }
+        }
+      } else if (app.remoteMcpUrl && app.remoteMcpUrl.startsWith("https://")) {
+        discovered = (await remoteMcpDiscoverTools({ endpointUrl: app.remoteMcpUrl, appSlug: app.slug })).tools;
+      } else if (app.providerKind === "composio") {
+        const secret = await this.getProviderSecret("composio");
+        if (secret) {
+          discovered = await composioFetchToolkitActions({ apiKey: secret.apiKey, baseUrl: secret.baseUrl }, app.slug, 100);
+        }
+      }
+    } catch {
+      // Non-fatal: return metadata even if upstream schema discovery is temporarily unreachable
+    }
+
+    if (discovered.length > 0) {
+      const updated: ConnectCatalogApp = {
+        ...app,
+        actions: discovered,
+        actionCount: Math.max(app.actionCount, discovered.length),
+        updatedAt: new Date().toISOString(),
+      };
+      await this.upsertCatalogApps([updated]);
+      return updated;
+    }
+
+    return app;
   }
 
   // ── Connected Accounts (Multi-Account + AES-256-GCM Custody) ──────────────
