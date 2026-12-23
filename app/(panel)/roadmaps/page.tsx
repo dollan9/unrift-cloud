@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { SectionTabs } from "@/components/shell/SectionTabs";
+import { TASKS_TABS } from "@/components/shell/HubTabs";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getWorkspaceStore } from "@/lib/workspace";
 
@@ -15,6 +17,7 @@ export default async function RoadmapsPage() {
     <>
       <PageHeader title="Roadmaps" subtitle="Cross-project milestones, dependencies, and delivery progress." />
       <div className="page-body">
+        <SectionTabs tabs={TASKS_TABS} ariaLabel="Tasks navigation" />
         {projects.length === 0 ? (
           <div className="ws-empty">
             <h3>No active projects on roadmap</h3>

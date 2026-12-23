@@ -1,4 +1,6 @@
 import { TasksClient } from "@/components/workspace/TasksClient";
+import { SectionTabs } from "@/components/shell/SectionTabs";
+import { TASKS_TABS } from "@/components/shell/HubTabs";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getWorkspaceStore } from "@/lib/workspace";
 
@@ -16,6 +18,7 @@ export default async function TasksPage({
     <>
       <PageHeader title="Tasks & Issues" subtitle="Lifecycle workflows, lease-based claiming, and evidence-backed completion." />
       <div className="page-body">
+        <SectionTabs tabs={TASKS_TABS} ariaLabel="Tasks navigation" />
         <TasksClient initialTasks={tasks} projects={projects} openCreateInitially={params.new === "1"} />
       </div>
     </>

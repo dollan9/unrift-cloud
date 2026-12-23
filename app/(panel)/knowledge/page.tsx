@@ -1,4 +1,6 @@
 import { KnowledgeClient } from "@/components/workspace/KnowledgeClient";
+import { SectionTabs } from "@/components/shell/SectionTabs";
+import { KNOWLEDGE_TABS } from "@/components/shell/HubTabs";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getWorkspaceStore } from "@/lib/workspace";
 
@@ -16,6 +18,7 @@ export default async function KnowledgePage({
     <>
       <PageHeader title="Knowledge" subtitle="Versioned Markdown documents, provenance, and verification state." />
       <div className="page-body">
+        <SectionTabs tabs={KNOWLEDGE_TABS} ariaLabel="Knowledge sections" />
         <KnowledgeClient initialDocs={docs} projects={projects} openCreateInitially={params.new === "1"} />
       </div>
     </>

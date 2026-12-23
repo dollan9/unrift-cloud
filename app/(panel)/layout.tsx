@@ -17,8 +17,14 @@ export default async function PanelLayout({
   const session = await getCurrentSession();
   if (!session) redirect("/login");
   const config = getAuthConfig();
-  const approvals = await getWorkspaceStore().listApprovals().catch(() => []);
+  const store = getWorkspaceStore();
+  const [approvals, syncState] = await Promise.all([
+    store.listApprovals().catch(() => []),
+    store.getSyncState(0, { headOnly: false }).catch(() => ({ conflicts: [] })),
+  ]);
   const pendingApprovals = approvals.filter((a) => a.status === "pending").length;
+  const openConflicts = syncState.conflicts.filter((c) => !c.resolved).length;
+  const inboxCount = pendingApprovals + openConflicts;
 
   return (
     <AppShell
@@ -33,6 +39,7 @@ export default async function PanelLayout({
       }}
       version="2.0.0"
       pendingApprovals={pendingApprovals}
+      inboxCount={inboxCount}
     >
       {children}
     </AppShell>

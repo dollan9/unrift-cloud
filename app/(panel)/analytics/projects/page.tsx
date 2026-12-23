@@ -1,3 +1,5 @@
+import { SectionTabs } from "@/components/shell/SectionTabs";
+import { ANALYTICS_TABS } from "@/components/shell/HubTabs";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getWorkspaceStore } from "@/lib/workspace";
 
@@ -9,6 +11,7 @@ export default async function ProjectAnalyticsPage() {
     <>
       <PageHeader title="Project Analytics" subtitle="Derived strictly from real stored projects and tasks." />
       <div className="page-body">
+        <SectionTabs tabs={ANALYTICS_TABS} ariaLabel="Analytics sections" />
         <div className="ws-grid-4" style={{ marginBottom: 14 }}>
           <div className="ws-kpi"><span className="ws-kpi-label">Total projects</span><span className="ws-kpi-value">{stats.projects.total}</span></div>
           <div className="ws-kpi"><span className="ws-kpi-label">Total tasks</span><span className="ws-kpi-value">{stats.tasks.total}</span></div>

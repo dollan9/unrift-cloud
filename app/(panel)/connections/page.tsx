@@ -1,5 +1,7 @@
 import { headers } from "next/headers";
 import { ConnectionsClient } from "@/components/workspace/ConnectionsClient";
+import { SectionTabs } from "@/components/shell/SectionTabs";
+import { AI_TABS } from "@/components/shell/HubTabs";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getConnectionsStore } from "@/lib/connections/store";
 import { getWorkspaceStore } from "@/lib/workspace";
@@ -24,6 +26,7 @@ export default async function ConnectionsPage() {
         subtitle="Universal AI Connections Gateway — persistent identities, OAuth 2.1 PKCE, Remote MCP, and Full Workspace Access."
       />
       <div className="page-body">
+        <SectionTabs tabs={AI_TABS} ariaLabel="AI Center navigation" />
         <ConnectionsClient initialConnections={connections} projects={projects} baseUrl={baseUrl} />
       </div>
     </>

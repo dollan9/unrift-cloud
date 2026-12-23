@@ -1,4 +1,6 @@
 import { IntelligenceClient } from "@/components/workspace/IntelligenceClient";
+import { SectionTabs } from "@/components/shell/SectionTabs";
+import { INTELLIGENCE_TABS } from "@/components/shell/HubTabs";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getWorkspaceStore } from "@/lib/workspace";
 
@@ -12,6 +14,7 @@ export default async function SoftwareIntelPage() {
     <>
       <PageHeader title="Software Intelligence" subtitle="Verified technical solutions, mistakes, prevention fixes, and lessons." />
       <div className="page-body">
+        <SectionTabs tabs={INTELLIGENCE_TABS} ariaLabel="Intelligence sections" />
         <IntelligenceClient
           initialItems={all.filter((i) => (allowed as readonly string[]).includes(i.kind))}
           projects={projects}

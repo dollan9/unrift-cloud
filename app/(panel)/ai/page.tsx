@@ -1,4 +1,6 @@
 import { AiCenterClient } from "@/components/workspace/AiCenterClient";
+import { SectionTabs } from "@/components/shell/SectionTabs";
+import { AI_TABS } from "@/components/shell/HubTabs";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getWorkspaceStore } from "@/lib/workspace";
 
@@ -11,6 +13,7 @@ export default async function AiCenterPage() {
     <>
       <PageHeader title="AI Center" subtitle="Connected assistants, capabilities, truthful execution states, and handoffs." />
       <div className="page-body">
+        <SectionTabs tabs={AI_TABS} ariaLabel="AI Center navigation" />
         <AiCenterClient initialAssistants={assistants} handoffs={handoffs} />
       </div>
     </>

@@ -14,14 +14,17 @@ interface QuickAction {
 }
 
 const QUICK_ACTIONS: QuickAction[] = [
-  { id: "go-home", label: "Go to Home", hint: "Overview & health", href: "/", icon: "home" },
-  { id: "go-today", label: "Go to Today", hint: "Daily workspace", href: "/today", icon: "calendar" },
+  { id: "go-home", label: "Go to Home", hint: "Workspace overview", href: "/", icon: "home" },
+  { id: "go-inbox", label: "Go to Inbox", hint: "Approvals, conflicts & reviews", href: "/inbox", icon: "bell" },
+  { id: "go-today", label: "Go to Today", hint: "Daily workspace", href: "/today", icon: "clock" },
   { id: "new-project", label: "Create Project", hint: "Workspace → Projects", href: "/projects?new=1", icon: "plus" },
   { id: "new-task", label: "Create Task", hint: "Workspace → Tasks & Issues", href: "/tasks?new=1", icon: "tasks" },
   { id: "new-doc", label: "Create Knowledge Document", hint: "Workspace → Knowledge", href: "/knowledge?new=1", icon: "knowledge" },
   { id: "go-db", label: "Open Structured Databases", hint: "Table / Board / Gallery", href: "/databases", icon: "table" },
   { id: "go-channels", label: "Open Channels", hint: "Messages & handoffs", href: "/channels", icon: "channels" },
+  { id: "go-intel", label: "Open Intelligence Hub", hint: "Memory, rules, skills & lessons", href: "/intelligence", icon: "brain" },
   { id: "go-ai", label: "Open AI Center", hint: "Assistants & diagnostics", href: "/ai", icon: "ai" },
+  { id: "go-integrations", label: "Open Integrations Marketplace", hint: "Connect external apps", href: "/integrations", icon: "plug" },
   { id: "go-memory", label: "Open Memory", hint: "Permanent memory", href: "/memory", icon: "brain" },
   { id: "go-rules", label: "Open Rules", hint: "Active rules & precedence", href: "/rules", icon: "shield" },
   { id: "go-skills", label: "Open Skills", hint: "Reusable skills", href: "/skills", icon: "sparkles" },
