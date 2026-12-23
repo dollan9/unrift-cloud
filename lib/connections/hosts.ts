@@ -307,12 +307,12 @@ export const HOST_TEMPLATES: HostTemplate[] = [
     category: "agent",
     supportedMethods: ["api", "remote-mcp"],
     supportLevel: "partial",
-    note: "Autonomous Muse worker via HTTPS REST Gateway (pull-queue tasks and handoffs).",
+    note: "Meta Muse Custom Connector via authenticated REST or Remote MCP. Complete setup in Muse using its secure credentials store.",
     buildConfig: ({ baseUrl, token }) => ({
       filename: "muse-agent.sh",
       language: "bash",
       content: `curl -sS -X POST "${baseUrl}/api/gateway/execute" \\\n  -H "Authorization: Bearer ${token}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"op":"agent.self","args":{}}'`,
-      instructions: ["Use the scoped agent Bearer token against /api/gateway/execute."],
+      instructions: ["Ask Muse to add a UNRIFT Custom Connector; enter the scoped API key only in its secure credentials dialog.", "Use Remote MCP or the REST gateway; verify the existing agent identity with agent.self."],
     }),
   },
   {

@@ -3,6 +3,8 @@ import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { getAgentsStore } from "@/lib/agents/store";
+import { AGENT_CONNECTOR_SETUP, connectorSetupPrompt } from "@/lib/agents/connector-setup";
 import { AgentInvitationsStore } from "@/lib/agents/invitations";
 import { ConnectionsStore, resetConnectionsStoreForTests } from "@/lib/connections/store";
 import { closePgPoolForTests, pgHealthCheck, pgWorkspaceTransaction, pgQuery } from "@/lib/storage/pg";
@@ -89,6 +91,38 @@ suite("UNRIFT cross-provider canonical project workflow (isolated PostgreSQL)", 
     });
     const feed=await pgQuery<{entity_id:string,device_id:string,version:number}>("SELECT entity_id,device_id,version FROM sync_changes WHERE entity_id IN ($1,$2)",[id,protectedId]);
     expect(feed.rows).toEqual([{entity_id:id,device_id:"cloud-recovery-baseline",version:1}]);
+  });
+
+  it("uses the same canonical grants and transport parity for each registered agent provider", async () => {
+    const conns = new ConnectionsStore({mode:"postgres",filePath:null});
+    resetConnectionsStoreForTests(conns);
+    resetWorkspaceStoreForTests(new WorkspaceStore({mode:"postgres",filePath:null}));
+    const store = getAgentsStore();
+    let projectId = "";
+    for (const platformId of Object.keys(AGENT_CONNECTOR_SETUP) as Array<keyof typeof AGENT_CONNECTOR_SETUP>) {
+      const issued = await store.registerAgent({name:"Fixture " + platformId,platformId,permissionProfile:"full_workspace"});
+      const guide = connectorSetupPrompt(platformId,base,issued.agent.id);
+      expect(guide).not.toContain(issued.accessToken);
+      expect(guide).not.toContain(issued.refreshToken);
+      expect((await conns.getConnection(issued.connectionId)).status).toBe("authorized");
+      const identity=await rest<{identity:{id:string,scopes:string[]}}>(issued.accessToken,"agent.self");
+      expect(identity.identity.id).toBe(issued.agent.id);
+      expect(GATEWAY_CAPABILITIES.every(cap=>identity.identity.scopes.includes(cap.scope))).toBe(true);
+      const mcpIdentity=await rpc<typeof identity>(issued.accessToken,"unrift_agent_bootstrap",{});
+      expect(mcpIdentity.identity).toEqual(identity.identity);
+      expect((await conns.getConnection(issued.connectionId)).lastOp).toBe("mcp:unrift_agent_bootstrap");
+      if (!projectId) projectId=(await rest<Project>(issued.accessToken,"project.create",{name:"Provider parity fixture"})).id;
+      expect((await rpc<Project>(issued.accessToken,"unrift_execute",{op:"project.get",args:{projectId}})).id).toBe(projectId);
+    }
+    const limited=await store.registerAgent({name:"Fixture restricted Muse",platformId:"muse",permissionProfile:"readonly",allowedProjectIds:[]});
+    await rest(limited.accessToken,"project.get",{projectId},403);
+    const denied=await mcp(request("/api/mcp",{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"unrift_execute",arguments:{op:"project.create",args:{name:"Denied"}}}},limited.accessToken));
+    expect((await denied.json()).result.isError).toBe(true);
+    expect((await conns.getConnection(limited.connectionId)).lastError).toBeTruthy();
+    await rest(limited.accessToken,"agent.self");
+    expect((await conns.getConnection(limited.connectionId)).lastError).toBeNull();
+    await store.revokeAgent(limited.agent.id);
+    await rest(limited.accessToken,"agent.self",{},401);
   });
 
   it("shares one live project across REST autonomous agents, coding MCP, web OAuth and fresh server instance", async () => {

@@ -7,7 +7,8 @@ import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import type { CreatedInvitationBundle, AgentInvitationRecord } from "@/lib/agents/invitations";
-import type { AgentPlatformId, AgentRecord } from "@/lib/agents/types";
+import { AGENT_CONNECTOR_SETUP, connectorSetupPrompt } from "@/lib/agents/connector-setup";
+import type { AgentPlatformId, AgentRecord, ProvisionedAgentResult } from "@/lib/agents/types";
 import type { PermissionProfile } from "@/lib/workspace/types";
 
 interface ProviderChoice {
@@ -23,7 +24,7 @@ const PROVIDER_CHOICES: ProviderChoice[] = [
   { id: "gemini-agent", provider: "Google", platform: "Gemini Agents", logoSrc: "/brands/google.svg", fallbackIcon: null },
   { id: "claude-agent", provider: "Anthropic", platform: "Claude Agents", logoSrc: "/brands/anthropic.svg", fallbackIcon: null },
   { id: "grok-agent", provider: "xAI", platform: "Grok Agents", logoSrc: "/brands/xai.svg", fallbackIcon: null },
-  { id: "muse", provider: "Muse", platform: "Muse Agent", logoSrc: null, fallbackIcon: "sparkles" },
+  { id: "muse", provider: "Meta", platform: "Muse Agent", logoSrc: null, fallbackIcon: "sparkles" },
   { id: "custom-agent", provider: "Custom Agent", platform: "MCP / API integration", logoSrc: null, fallbackIcon: "plug" },
 ];
 
@@ -51,7 +52,7 @@ const ACCESS_CHOICES: Array<{ id: PermissionProfile; title: string; subtitle: st
   },
 ];
 
-type Step = "provider" | "access" | "connect" | "connected";
+type Step = "provider" | "access" | "connect" | "credentials" | "connected";
 
 function ProviderIcon({ choice }: { choice: ProviderChoice }) {
   if (choice.logoSrc) {
@@ -83,6 +84,9 @@ export function ConnectAgentModal({
   const [selectedId, setSelectedId] = useState<AgentPlatformId>("chatgpt-dots");
   const [accessProfile, setAccessProfile] = useState<PermissionProfile>("full_workspace");
   const [creating, setCreating] = useState(false);
+  const [issued, setIssued] = useState<ProvisionedAgentResult | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [verified, setVerified] = useState(false);
 
   const [bundle, setBundle] = useState<CreatedInvitationBundle | null>(null);
   const [liveStatus, setLiveStatus] = useState<AgentInvitationRecord["status"]>("waiting");
@@ -97,6 +101,8 @@ export function ConnectAgentModal({
     if (!open) {
       setStep("provider");
       setBundle(null);
+      setIssued(null);
+      setVerified(false);
       setLiveStatus("waiting");
       setLiveError(null);
       setConnectedAgent(null);
@@ -148,6 +154,52 @@ export function ConnectAgentModal({
       window.clearInterval(timer);
     };
   }, [open, step, bundle?.invitation.id, liveStatus, onAgentConnected]);
+
+  async function issueConnectorKey() {
+    if (creating || issued) return;
+    setCreating(true);
+    setLiveError(null);
+    try {
+      const res = await fetch("/api/agents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: selectedChoice.platform,
+          platformId: selectedId,
+          permissionProfile: accessProfile === "custom" ? "readonly" : accessProfile,
+        }),
+      });
+      const json = (await res.json()) as ProvisionedAgentResult & { error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Could not issue API key");
+      setIssued(json);
+      setStep("credentials");
+      onAgentConnected(json.agent); // directory refresh; state remains registered until real contact
+    } catch (error) {
+      toast({ title: "Could not issue API key", message: error instanceof Error ? error.message : "Error", kind: "error" });
+    } finally { setCreating(false); }
+  }
+
+  async function verifyConnector() {
+    if (!issued || checking) return;
+    setChecking(true);
+    setLiveError(null);
+    try {
+      const res = await fetch(`/api/agents/${encodeURIComponent(issued.agent.id)}?view=connection`, { cache: "no-store" });
+      if (!res.ok) throw new Error("Could not check connector status");
+      const data = await res.json();
+      if (data.agent.authState !== "authorized" || data.connection.status !== "connected" || data.connection.lastError || !data.connection.lastUsedAt || !["agent.self", "mcp:unrift_agent_bootstrap"].includes(data.connection.lastOp)) {
+        setLiveError("No successful authenticated request yet. Complete setup in the provider and run the identity check.");
+        return;
+      }
+      setConnectedAgent(data.agent);
+      setVerified(true);
+      setIssued(null);
+      setStep("connected");
+      onAgentConnected(data.agent);
+    } catch (error) {
+      setLiveError(error instanceof Error ? error.message : "Could not check connector status");
+    } finally { setChecking(false); }
+  }
 
   async function createInvitation() {
     setCreating(true);
@@ -327,9 +379,14 @@ export function ConnectAgentModal({
               type="button"
               className="cag-cta"
               disabled={creating}
-              onClick={createInvitation}
+              onClick={AGENT_CONNECTOR_SETUP[selectedId].preferred === "api-key" ? issueConnectorKey : createInvitation}
             >
-              {creating ? "Preparing secure invitation…" : "Continue →"}
+              {creating ? "Preparing secure connection…" : AGENT_CONNECTOR_SETUP[selectedId].preferred === "api-key" ? "Create API key →" : "Continue →"}
+            </button>
+            <p className="hint">{AGENT_CONNECTOR_SETUP[selectedId].label}: {AGENT_CONNECTOR_SETUP[selectedId].instruction}</p>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={creating}
+              onClick={AGENT_CONNECTOR_SETUP[selectedId].preferred === "api-key" ? createInvitation : issueConnectorKey}>
+              {AGENT_CONNECTOR_SETUP[selectedId].preferred === "api-key" ? "Use self-registration invitation instead" : "Use API key / custom connector instead"}
             </button>
           </>
         ) : null}
@@ -443,14 +500,42 @@ export function ConnectAgentModal({
           </>
         ) : null}
 
+        {step === "credentials" && issued ? (
+          <>
+            <div className="cag-head">
+              <div><h2 className="cag-title">Connect {selectedChoice.platform}</h2><p className="cag-sub">Dedicated agent API key · awaiting authenticated contact</p></div>
+              <button type="button" className="cag-close" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
+            </div>
+            <p className="hint">Copy this instruction to your agent. Enter the key separately in its secure credential form.</p>
+            <div className="cag-prompt-box">{connectorSetupPrompt(selectedId, window.location.origin, issued.agent.id)}</div>
+            <button type="button" className="cag-cta" onClick={() => copyPromptText(connectorSetupPrompt(selectedId, window.location.origin, issued.agent.id))}>
+              <Icon name="copy" size={15} />{copiedPrompt ? "Copied" : "Copy connector instruction"}
+            </button>
+            <div className="cag-row" style={{cursor:"default"}}>
+              <div><div className="cag-row-title">API key (Bearer)</div><div className="cag-row-sub">Expires {issued.tokenExpiresAt.slice(0,10)} · displayed once</div></div>
+              <CopyButton value={issued.accessToken} label="Copy key" />
+            </div>
+            <details><summary>Renewal and endpoints</summary>
+              <p className="hint">Save refresh token securely if your host supports renewal. Otherwise rotate the key in this agent’s profile before expiry.</p>
+              <CopyButton value={issued.refreshToken} label="Copy refresh token" />
+              <div>Remote MCP: <code>{window.location.origin}/api/mcp</code></div>
+              <div>OpenAPI: <code>{window.location.origin}/api/gateway/openapi.json</code></div>
+            </details>
+            {selectedId === "muse" ? <a href="https://muse.ai" target="_blank" rel="noreferrer" className="cag-cta-secondary">Open Muse <Icon name="external" size={14} /></a> : null}
+            {liveError ? <p role="status">{liveError}</p> : null}
+            <button type="button" className="cag-cta" disabled={checking} onClick={verifyConnector}>{checking ? "Checking…" : "Verify connection"}</button>
+            <Link href={`/agents/${encodeURIComponent(issued.agent.id)}`} className="btn btn-secondary" onClick={onClose}>Open agent profile</Link>
+          </>
+        ) : null}
+
         {/* ── STEP 4: CONNECTED ──────────────────────────────────────────── */}
         {step === "connected" && connectedAgent ? (
           <>
             <div className="cag-head">
               <div>
-                <h2 className="cag-title">Agent connected</h2>
+                <h2 className="cag-title">{verified ? "Connection verified" : "Agent registered"}</h2>
                 <p className="cag-sub">
-                  Your agent registered itself and is now ready in your workforce directory.
+                  {verified ? "The agent successfully authenticated and retrieved its identity." : "The agent identity is registered. Verify an authenticated identity call in the provider before relying on it."}
                 </p>
               </div>
               <button type="button" className="cag-close" onClick={onClose} aria-label="Close">
@@ -478,7 +563,7 @@ export function ConnectAgentModal({
                   </div>
                 </span>
               </span>
-              <span className="agt-badge" data-tone="ok">Connected</span>
+              <span className="agt-badge" data-tone="ok">{verified ? "Verified" : "Registered"}</span>
             </div>
 
             <div style={{ display: "flex", gap: 10 }}>

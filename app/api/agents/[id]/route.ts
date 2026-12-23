@@ -22,6 +22,11 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
       throw new WorkspaceError("FORBIDDEN", "Agents cannot inspect another agent's private profile", 403);
     }
 
+    if (new URL(request.url).searchParams.get("view") === "connection") {
+      const connection = agent.connectionId ? await getConnectionsStore().getConnection(agent.connectionId) : null;
+      return wsJson({ agent, connection: { status: connection?.status, lastOp: connection?.lastOp, lastUsedAt: connection?.lastUsedAt, lastError: connection?.lastError } });
+    }
+
     const ws = getWorkspaceStore();
     const [
       tasks,

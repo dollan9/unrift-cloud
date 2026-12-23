@@ -102,7 +102,7 @@ export const PROVIDER_HOME_URLS: Record<AgentPlatformId, string | null> = {
   "gemini-agent": "https://gemini.google.com",
   "claude-agent": "https://claude.ai",
   "grok-agent": "https://grok.com",
-  "muse": null,
+  "muse": "https://muse.ai",
   "custom-agent": null,
 };
 

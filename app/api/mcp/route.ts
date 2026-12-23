@@ -67,7 +67,14 @@ export async function POST(request: Request) {
     }
     opName = rpc.method === "tools/call" ? `mcp:${String(rpc.params?.name ?? "call")}` : `mcp:${rpc.method}`;
     const result = await handleMcpRpc(rpc, getWorkspaceStore(), connection, principal);
-    await getConnectionsStore().recordActivity(connection.id, opName, Date.now() - started, null);
+    // MCP tool failures are HTTP 200 JSON-RPC responses, not successful connector verification.
+    const response = result.body as { error?: unknown; result?: { isError?: boolean } } | null;
+    const failed = Boolean(response?.error || response?.result?.isError);
+    const toolArgs = rpc.params?.arguments as Record<string, unknown> | undefined;
+    if (rpc.method === "tools/call" && rpc.params?.name === "unrift_execute" && toolArgs?.op === "agent.self") {
+      opName = "mcp:unrift_agent_bootstrap";
+    }
+    await getConnectionsStore().recordActivity(connection.id, opName, Date.now() - started, failed ? "MCP request failed" : null);
     if (result.status === 202 || result.body === null) {
       return new NextResponse(null, { status: 202, headers: CORS });
     }
