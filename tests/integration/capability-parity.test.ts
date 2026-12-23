@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FULL_WORKSPACE_SCOPES, PROTECTED_SCOPES, stripProtectedScopes } from "@/lib/connections/permissions";
+import { FULL_WORKSPACE_SCOPES, PROTECTED_SCOPES, scopesForProfile, stripProtectedScopes } from "@/lib/connections/permissions";
 import { ConnectionsStore } from "@/lib/connections/store";
 import { handleMcpRpc } from "@/lib/mcp/server";
 import { GATEWAY_CAPABILITIES, gatewayExecute, gatewaySchema, gatewaySearch } from "@/lib/workspace/gateway";
@@ -94,6 +94,31 @@ describe("AI Capability Parity & Notion/Linear/Slack/AI-Native Certification", (
     expect(gatewaySearch("discover").some((c) => c.op === "project.discover")).toBe(true);
     expect(gatewaySearch("section").some((c) => c.op === "doc.patch_section")).toBe(true);
     expect(stripProtectedScopes([...FULL_WORKSPACE_SCOPES, "account:admin", "secrets:read"])).toEqual([...FULL_WORKSPACE_SCOPES]);
+  });
+
+  it("grants Full Access every advertised gateway scope without widening other profiles", async () => {
+    const store = new ConnectionsStore({ filePath: null, mode: "memory" });
+    for (const profile of ["full_workspace", "collaborator", "readonly", "custom"] as const) {
+      const issued = await store.createConnection({
+        name: profile,
+        category: "agent",
+        hostId: "custom-agent",
+        method: "api",
+        profile,
+        customScopes: ["integrations:read", "secrets:read", "account:admin"],
+        allowedProjectIds: ["prj_authorized"],
+      });
+      const { principal } = await store.authenticateToken(issued.accessToken);
+      expect(principal.allowedProjectIds).toEqual(["prj_authorized"]);
+      expect(principal.role).toBe("assistant");
+      for (const scope of PROTECTED_SCOPES) expect(principal.scopes).not.toContain(scope);
+      if (profile === "full_workspace") {
+        expect(GATEWAY_CAPABILITIES.filter(cap => !principal.scopes.includes(cap.scope))).toEqual([]);
+      } else {
+        expect(principal.scopes).not.toContain("integrations:execute");
+      }
+    }
+    expect(scopesForProfile("custom", ["integrations:execute", "secrets:read"])).toEqual(["integrations:execute"]);
   });
 
   it("verifies Notion-class docs (parentId, [[backlinks]], section read/patch + expectedVersion, delete) & Databases (rollup, formula, query)", async () => {

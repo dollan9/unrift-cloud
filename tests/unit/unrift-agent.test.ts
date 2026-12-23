@@ -3,8 +3,8 @@ import { createAgentSessionToken, verifyAgentSessionToken } from "@/lib/agents/b
 import { AgentInvitationsStore } from "@/lib/agents/invitations";
 import { AGENT_PLATFORMS, getAgentPlatform } from "@/lib/agents/providers";
 import { AgentsStore } from "@/lib/agents/store";
-import { ConnectionsStore } from "@/lib/connections/store";
-import { gatewayExecute } from "@/lib/workspace/gateway";
+import { ConnectionsStore, getConnectionsStore } from "@/lib/connections/store";
+import { GATEWAY_CAPABILITIES, gatewayExecute } from "@/lib/workspace/gateway";
 import { WorkspaceStore } from "@/lib/workspace/store";
 
 describe("UNRIFT Agent — Autonomous Agent Integration & Workforce Management", () => {
@@ -189,6 +189,29 @@ describe("UNRIFT Agent — Autonomous Agent Integration & Workforce Management",
     )) as { desktopRequired: boolean; localOnly: { available: boolean } };
     expect(locality.desktopRequired).toBe(false);
     expect(locality.localOnly.available).toBe(false);
+  });
+
+  it("enrolls a Full Access agent with all operational scopes on its identity and actual bearer credential", async () => {
+    const invStore = new AgentInvitationsStore(true);
+    const created = await invStore.createInvitation({
+      platformId: "chatgpt-dots",
+      permissionProfile: "full_workspace",
+      allowedProjectIds: ["prj_authorized"],
+      baseUrl: "https://unrift-cloud.vercel.app",
+    });
+    const enrolled = await invStore.enrollWithInvite({
+      inviteCode: created.inviteCode,
+      name: "Full Access Dot",
+      baseUrl: "https://unrift-cloud.vercel.app",
+    });
+    const { principal } = await getConnectionsStore().authenticateToken(enrolled.provisioned.accessToken);
+    expect(enrolled.provisioned.agent.scopes).toEqual(principal.scopes);
+    expect(GATEWAY_CAPABILITIES.filter(cap => !principal.scopes.includes(cap.scope))).toEqual([]);
+    expect(principal.allowedProjectIds).toEqual(["prj_authorized"]);
+    expect(principal.role).toBe("assistant");
+    expect(principal.scopes).not.toContain("secrets:read");
+    expect(principal.scopes).not.toContain("account:admin");
+    expect(principal.scopes).not.toContain("permissions:grant");
   });
 
   it("enforces single-use, replay-proof agent invitations and locks owner permission profile", async () => {

@@ -41,6 +41,7 @@ export const ALL_WORKSPACE_SCOPES: { id: string; group: string; label: string }[
   { id: "agent:communicate", group: "Agents", label: "Send agent-to-agent messages & handoffs" },
   { id: "agent:delegate", group: "Agents", label: "Delegate authorized tasks to peer agents" },
   { id: "integrations:read", group: "System", label: "Inspect capabilities & health" },
+  { id: "integrations:execute", group: "System", label: "Execute authorized connected app actions" },
 ];
 
 export const READONLY_SCOPES = ALL_WORKSPACE_SCOPES.filter((s) => s.id.endsWith(":read")).map(
