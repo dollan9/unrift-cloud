@@ -1,7 +1,9 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { AI_HOST_REGISTRY, computeHonestDeploymentStatus, resolveHostTargets, selectDeliveryMethod } from "@/lib/library/hosts";
 import { deriveShortSummary, isCreatedOrigin, parseSkillFrontMatter, sanitizePackageRef, sanitizeSourceUrl } from "@/lib/library/metadata";
-import { createPlugin, deletePlugin, listPlugins, syncHostLibrary, updatePlugin } from "@/lib/library/store";
+import { createPlugin, deletePlugin, getEnrichedSkill, listEnrichedSkills, listPlugins, syncHostLibrary, updatePlugin, updateSkillOverride } from "@/lib/library/store";
+
+import { getWorkspaceStore } from "@/lib/workspace";
 
 describe("UNRIFT Skills & Plugins Library", () => {
   beforeEach(() => {
@@ -59,6 +61,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }
         isConnectedHost: true,
       }),
     ).toBe("available_remote");
+  });
+
+  it("excludes archived skills from active catalogue, direct export details, and mutation", async () => {
+    const store = getWorkspaceStore();
+    const archived = await store.createIntelligence({
+      kind: "skill", title: "Archived test skill", content: "archived fixture",
+      scope: "global", verification: "superseded",
+    });
+    const active = await store.createIntelligence({
+      kind: "skill", title: "Active test skill", content: "active fixture",
+      scope: "global", verification: "unverified",
+    });
+    expect((await listEnrichedSkills()).some((s) => s.id === archived.id)).toBe(false);
+    expect((await listEnrichedSkills({ includeSuperseded: true })).some((s) => s.id === archived.id)).toBe(true);
+    expect(await getEnrichedSkill(archived.id)).toBeNull();
+    expect(await updateSkillOverride(archived.id, { enabled: true })).toBeNull();
+    expect(await getEnrichedSkill(active.id)).not.toBeNull();
+    expect((await listEnrichedSkills()).some((s) => s.id === archived.id)).toBe(false);
   });
 
   it("persists custom plugins, filters Created Plugins, syncs hosts, and removes cleanly", async () => {

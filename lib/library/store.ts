@@ -541,7 +541,9 @@ export async function getEnrichedSkill(
   id: string,
   principal: Principal = OWNER_PRINCIPAL,
 ): Promise<EnrichedSkill | null> {
-  const skills = await listEnrichedSkills({ includeSuperseded: true }, principal);
+  // Archived skills remain available through explicit historical knowledge reads,
+  // not through installable skill detail, direct export, or settings mutations.
+  const skills = await listEnrichedSkills(undefined, principal);
   return skills.find((s) => s.id === id) ?? null;
 }
 

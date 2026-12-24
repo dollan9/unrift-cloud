@@ -39,7 +39,7 @@ export function SkillsLibraryClient({
   initialSkills: EnrichedSkill[];
 }) {
   const notify = useToast();
-  const [skills, setSkills] = useState<EnrichedSkill[]>(initialSkills);
+  const [skills, setSkills] = useState<EnrichedSkill[]>(() => initialSkills.filter((s) => s.verification !== "superseded"));
   const [tab, setTab] = useState<"all" | "created">("all");
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -108,9 +108,18 @@ export function SkillsLibraryClient({
     const res = await fetch("/api/library/skills", { cache: "no-store" });
     if (res.ok) {
       const data = (await res.json()) as { skills: EnrichedSkill[] };
-      setSkills(data.skills);
+      setSkills(data.skills.filter((s) => s.verification !== "superseded"));
     }
   }
+
+  // An open library can outlive an agent's curation session. Refresh when
+  // entering it or returning to the tab, without ever showing archive rows.
+  useEffect(() => {
+    void refresh().catch(() => {});
+    const onFocus = () => { void refresh().catch(() => {}); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
 
   async function handleFileImport(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -163,7 +172,7 @@ export function SkillsLibraryClient({
   return (
     <div className="lib-page">
       <header className="lib-page-head">
-        <h1 className="lib-page-title">Skills</h1>
+        <h1 className="lib-page-title">Skills <span className="pill">{skills.length} active</span></h1>
         <div className="lib-page-tools">
           <LibrarySearch value={search} onChange={setSearch} placeholder="Search skills" label="Search skills" />
           <div className="lib-add">
