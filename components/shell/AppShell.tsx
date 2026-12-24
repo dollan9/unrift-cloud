@@ -110,6 +110,7 @@ export function AppShell({
       label: "Tools",
       items: [
         { href: "/integrations", label: "Integrations", icon: "plug" },
+        { href: "/secrets", label: "Nycklar", icon: "key" },
         { href: "/analytics/projects", label: "Analytics", icon: "analytics", matchPrefixes: ["/analytics"] },
       ],
     },
