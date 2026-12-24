@@ -34,6 +34,7 @@ const QUICK_ACTIONS: QuickAction[] = [
   { id: "go-sync", label: "Inspect Synchronization", hint: "Cursor & conflicts", href: "/sync", icon: "refresh" },
   { id: "go-storage", label: "Open Storage", hint: "Files & downloads", href: "/storage", icon: "drive" },
   { id: "go-backups", label: "Open Backups & Recovery", hint: "Integrity & restore", href: "/backups", icon: "restore" },
+  { id: "go-secrets", label: "Öppna Nycklar", hint: "API-nycklar & tokens, krypterade", href: "/secrets", icon: "key" },
   { id: "go-settings", label: "Open Settings", hint: "Account, TOTP & diagnostics", href: "/settings", icon: "settings" },
 ];
 
