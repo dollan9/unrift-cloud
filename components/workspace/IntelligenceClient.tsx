@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import type { IntelligenceItem, IntelligenceKind, Project, RulePrecedence } from "@/lib/workspace/types";
 
@@ -82,9 +81,9 @@ export function IntelligenceClient({
 
   return (
     <div>
-      <div className="ws-toolbar">
-        <input className="input" placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: 220 }} />
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-muted)" }}>
+      <div className="intel-toolbar">
+        <input className="input" placeholder={`Search ${defaultKind}`} value={search} onChange={(e) => setSearch(e.target.value)} aria-label={`Search ${defaultKind}`} />
+        <label className="intel-toolbar-check">
           <input
             type="checkbox"
             checked={showSuperseded}
@@ -95,8 +94,8 @@ export function IntelligenceClient({
           />
           Show superseded
         </label>
-        <button type="button" className="btn btn-primary btn-sm" style={{ marginLeft: "auto" }} onClick={() => { setSuperseding(null); setCreating((v) => !v); }}>
-          <Icon name="plus" size={13} /> New {defaultKind}
+        <button type="button" className="btn btn-primary" onClick={() => { setSuperseding(null); setCreating((v) => !v); }}>
+          New
         </button>
       </div>
 
@@ -144,47 +143,40 @@ export function IntelligenceClient({
       ) : null}
 
       {filtered.length === 0 ? (
-        <div className="ws-empty">
-          <Icon name="brain" size={24} />
-          <h3>No {defaultKind} records yet</h3>
-          <p>Reusable intelligence saved here is scoped, versioned, and retrievable by compatible AI assistants via the UNRIFT Gateway.</p>
+        <div className="intel-empty">
+          <p>No {defaultKind} records yet.</p>
         </div>
       ) : (
-        <div className="ws-grid">
+        <div className="intel-list">
           {filtered.map((item) => (
-            <article key={item.id} className="ws-card">
-              <div className="ws-card-head">
-                <div>
-                  <h3 className="ws-card-title">{item.title}</h3>
-                  <div style={{ fontSize: 11, color: "var(--text-faint)", marginTop: 2 }}>
-                    {item.kind} · {item.scope}{item.precedence ? ` · ${item.precedence}` : ""} · provenance: {item.provenance}
+            <article key={item.id} className="intel-record">
+              <div className="intel-record-head">
+                <div className="intel-row-copy">
+                  <h3 className="intel-row-title">{item.title}</h3>
+                  <div className="intel-row-meta">
+                    {item.scope === "project" ? "Project" : "Global"}
+                    {item.precedence ? ` · ${item.precedence}` : ""}
+                    {item.verification !== "verified" ? ` · ${item.verification}` : ""}
                   </div>
                 </div>
-                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <span className={item.verification === "verified" ? "pill pill-success" : item.verification === "superseded" ? "pill pill-warning" : "pill"}>
-                    {item.verification}
-                  </span>
-                  {item.verification !== "superseded" ? (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        setSuperseding(item);
-                        setTitle(item.title);
-                        setContent(item.content);
-                        setPreventionFix(item.preventionFix ?? "");
-                      }}
-                    >
-                      Correct / supersede
-                    </button>
-                  ) : null}
-                </div>
+                {item.verification !== "superseded" ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setSuperseding(item);
+                      setTitle(item.title);
+                      setContent(item.content);
+                      setPreventionFix(item.preventionFix ?? "");
+                    }}
+                  >
+                    Correct
+                  </button>
+                ) : null}
               </div>
-              <p style={{ fontSize: 12.5, color: "var(--text-secondary)", margin: 0, whiteSpace: "pre-wrap" }}>{item.content}</p>
+              <p className="intel-record-body">{item.summary?.trim() || item.content}</p>
               {item.preventionFix ? (
-                <div style={{ marginTop: 8, fontSize: 12, color: "var(--success)" }}>
-                  <strong>Verified fix:</strong> {item.preventionFix}
-                </div>
+                <p className="intel-record-fix">Fix: {item.preventionFix}</p>
               ) : null}
             </article>
           ))}

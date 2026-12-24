@@ -11,6 +11,19 @@ import { OWNER_PRINCIPAL } from "@/lib/workspace/security";
 export const metadata: Metadata = { title: "Intelligence" };
 export const dynamic = "force-dynamic";
 
+const KIND_LABEL: Record<string, string> = {
+  memory: "Memory",
+  preference: "Preference",
+  decision: "Decision",
+  rule: "Rule",
+  skill: "Skill",
+  software: "Software",
+  domain: "Domain",
+  lesson: "Lesson",
+  mistake: "Mistake",
+  solution: "Solution",
+};
+
 export default async function IntelligenceOverviewPage() {
   const store = getWorkspaceStore();
   const [memories, rules, skills, plugins, software, domain, lessons] = await Promise.all([
@@ -33,42 +46,42 @@ export default async function IntelligenceOverviewPage() {
     {
       href: "/memory",
       title: "Memory",
-      description: "Persistent facts, user preferences, and verified cross-session context.",
+      description: "Facts, preferences, and verified context",
       count: memories.length,
       icon: "sparkles",
     },
     {
       href: "/rules",
-      title: "Rules & Governance",
-      description: "Hard rules and guidelines enforced across every connected assistant.",
+      title: "Rules",
+      description: "Guidelines enforced across assistants",
       count: rules.length,
       icon: "shield",
     },
     {
       href: "/skills",
       title: "Skills",
-      description: "Reusable procedures, toolchains, and operational playbooks.",
+      description: "Reusable procedures and playbooks",
       count: skills.length,
       icon: "layers",
     },
     {
       href: "/plugins",
       title: "Plugins",
-      description: "Connectable integrations and MCP packages extending AI capabilities.",
+      description: "Integrations and tool packages",
       count: plugins.length,
       icon: "plug",
     },
     {
       href: "/intelligence/software",
-      title: "Software Intelligence",
-      description: "Software-operation competence, API contracts, and verified workflows.",
+      title: "Software",
+      description: "Software workflows and API contracts",
       count: software.length,
       icon: "cpu",
     },
     {
       href: "/intelligence/domain",
-      title: "Domain Intelligence",
-      description: "Domain knowledge, patterns, lessons, and mistake prevention.",
+      title: "Domain",
+      description: "Patterns, lessons, and prevention",
       count: domain.length + lessons.length,
       icon: "globe",
     },
@@ -76,71 +89,62 @@ export default async function IntelligenceOverviewPage() {
 
   const recent = [...memories, ...rules, ...skills, ...software, ...domain, ...lessons]
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-    .slice(0, 8);
+    .slice(0, 10);
 
   return (
-    <div className="page">
-      <PageHeader
-        title="Intelligence"
-        subtitle="Shared memory, governed rules, reusable skills, and domain learning accessible to every authorized AI."
-      >
-        <Link href="/ai" className="btn btn-primary btn-sm">
+    <>
+      <PageHeader title="Intelligence">
+        <Link href="/ai" className="btn btn-secondary btn-sm">
           AI Center
         </Link>
       </PageHeader>
-      <SectionTabs tabs={INTELLIGENCE_TABS} ariaLabel="Intelligence sections" />
+      <div className="page-body">
+        <SectionTabs tabs={INTELLIGENCE_TABS} ariaLabel="Intelligence sections" />
 
-      <div className="ws-grid-3" style={{ marginBottom: 20 }}>
-        {sections.map((s) => (
-          <Link key={s.href} href={s.href} className="ws-kpi" style={{ textDecoration: "none", gap: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13.5, color: "var(--text)" }}>
-                <Icon name={s.icon} size={15} />
-                {s.title}
+        <div className="intel-grid">
+          {sections.map((section) => (
+            <Link key={section.href} href={section.href} className="intel-tile">
+              <span className="intel-tile-icon" aria-hidden="true">
+                <Icon name={section.icon} size={16} />
               </span>
-              <strong className="mono" style={{ fontSize: 14, color: "var(--text)" }}>
-                {s.count}
-              </strong>
-            </div>
-            <p style={{ fontSize: 12.5, color: "var(--text-secondary)", margin: 0 }}>{s.description}</p>
-          </Link>
-        ))}
-      </div>
-
-      <section className="ws-card">
-        <div className="ws-card-head">
-          <h2 className="ws-card-title">Recent intelligence updates</h2>
-          <Link href="/memory" className="btn btn-secondary btn-sm">View all memory</Link>
+              <span className="intel-tile-copy">
+                <span className="intel-tile-title">{section.title}</span>
+                <span className="intel-tile-desc">{section.description}</span>
+              </span>
+              <span className="intel-tile-count">{section.count}</span>
+            </Link>
+          ))}
         </div>
-        {recent.length === 0 ? (
-          <div style={{ padding: "24px 0", textAlign: "center" }}>
-            <p style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 12 }}>
-              No intelligence records have been synced to UNRIFT Cloud yet.
-            </p>
-            <Link href="/devices" className="btn btn-primary btn-sm">Connect UNRIFT Desktop</Link>
+
+        <section className="intel-recent">
+          <div className="intel-recent-head">
+            <h2>Recent updates</h2>
+            <Link href="/memory" className="intel-recent-link">
+              View memory
+            </Link>
           </div>
-        ) : (
-          <div className="inbox-list">
-            {recent.map((item) => (
-              <div key={item.id} className="inbox-row">
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span className="ws-pill">{item.kind}</span>
-                    <span className="ws-pill">{item.verification}</span>
-                    <span className="inbox-row-title">{item.title}</span>
+          {recent.length === 0 ? (
+            <p className="intel-empty">No intelligence records yet.</p>
+          ) : (
+            <div className="intel-list">
+              {recent.map((item) => (
+                <div key={item.id} className="intel-row">
+                  <div className="intel-row-copy">
+                    <div className="intel-row-title">{item.title}</div>
+                    <div className="intel-row-meta">
+                      {KIND_LABEL[item.kind] ?? item.kind}
+                      {item.scope === "project" ? " · Project" : ""}
+                    </div>
                   </div>
-                  <div className="inbox-row-desc">
-                    Source: {item.provenance || "workspace"} · Scope: {item.scope}
-                  </div>
+                  <time className="intel-row-date" dateTime={item.updatedAt}>
+                    {new Date(item.updatedAt).toLocaleDateString("en-GB", { month: "short", day: "numeric" })}
+                  </time>
                 </div>
-                <span className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
-                  {new Date(item.updatedAt).toLocaleDateString([], { month: "short", day: "numeric" })}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </>
   );
 }

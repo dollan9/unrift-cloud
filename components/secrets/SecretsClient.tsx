@@ -69,7 +69,7 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
   const [kindFilter, setKindFilter] = useState<"all" | SecretKind>("all");
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [formOpen, setFormOpen] = useState(initialSecrets.length === 0);
+  const [formOpen, setFormOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
