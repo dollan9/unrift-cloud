@@ -97,7 +97,7 @@ export function AppShell({
           href: "/intelligence",
           label: "Intelligence",
           icon: "brain",
-          matchPrefixes: ["/intelligence", "/memory", "/rules", "/skills"],
+          matchPrefixes: ["/intelligence", "/memory", "/rules", "/skills", "/plugins"],
         },
         { href: "/agents", label: "Agents", icon: "cpu", matchPrefixes: ["/agents"] },
         { href: "/ai", label: "AI Center", icon: "ai", matchPrefixes: ["/ai", "/connections"] },
@@ -110,7 +110,7 @@ export function AppShell({
       label: "Tools",
       items: [
         { href: "/integrations", label: "Integrations", icon: "plug" },
-        { href: "/secrets", label: "Nycklar", icon: "key" },
+        { href: "/secrets", label: "Keys", icon: "key" },
         { href: "/analytics/projects", label: "Analytics", icon: "analytics", matchPrefixes: ["/analytics"] },
       ],
     },

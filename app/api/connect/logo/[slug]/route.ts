@@ -42,8 +42,17 @@ function getBrandIndex(): Map<string, SimpleIconItem> {
  * Dynamically serves authentic brand SVG icons from the server-side simple-icons registry
  * without inflating the browser JS bundle.
  */
+function isDarkHex(hex: string): boolean {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return false;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 < 140;
+}
+
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
   const { slug } = await context.params;
@@ -86,8 +95,8 @@ export async function GET(
     });
   }
 
-  // Ensure dark-colored logos (e.g. GitHub #181717, Vercel #000000) sit visibly inside a crisp badge
-  const fill = `#${match.hex}`;
+  const tone = new URL(request.url).searchParams.get("tone");
+  const fill = tone === "light" && isDarkHex(match.hex) ? "#F5F5F5" : `#${match.hex}`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="${fill}" role="img" aria-label="${match.title}"><path d="${match.path}"/></svg>`;
   return new NextResponse(svg, {
     status: 200,

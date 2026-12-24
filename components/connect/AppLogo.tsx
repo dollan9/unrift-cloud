@@ -73,9 +73,9 @@ export function AppLogo({
   const candidates = Array.from(
     new Set(
       [
+        `/api/connect/logo/${encodeURIComponent(cleanSlug)}?v=3&tone=light`,
         localSrc,
         logoUrl && (logoUrl.startsWith("https://") || logoUrl.startsWith("/")) ? logoUrl : null,
-        `/api/connect/logo/${encodeURIComponent(cleanSlug)}?v=2`,
       ].filter((x): x is string => Boolean(x)),
     ),
   );

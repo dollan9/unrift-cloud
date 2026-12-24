@@ -7,10 +7,10 @@ import { useToast } from "@/components/ui/Toast";
 import type { SecretKind, SecretMetadata } from "@/lib/secrets/store";
 
 const KIND_LABELS: Record<SecretKind, string> = {
-  api_key: "API-nyckel",
+  api_key: "API key",
   token: "Token",
-  password: "Lösenord",
-  other: "Annat",
+  password: "Password",
+  other: "Other",
 };
 
 const REVEAL_MS = 30_000;
@@ -48,14 +48,14 @@ async function api<T>(url: string, init: RequestInit = {}): Promise<T> {
     error?: string;
   } & Record<string, unknown>;
   if (!response.ok) {
-    throw new Error(payload.error || `Något gick fel (${response.status})`);
+    throw new Error(payload.error || `Something went wrong (${response.status})`);
   }
   return payload as T;
 }
 
 function formatDate(iso: string | null): string | null {
   if (!iso) return null;
-  return new Date(iso).toLocaleDateString("sv-SE", {
+  return new Date(iso).toLocaleDateString("en-GB", {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -127,7 +127,7 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
     } catch (error) {
       notify({
         kind: "error",
-        title: "Kunde inte visa värdet",
+        title: "Could not reveal value",
         message: error instanceof Error ? error.message : undefined,
       });
     } finally {
@@ -147,11 +147,11 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
           })
         ).value;
       await navigator.clipboard.writeText(value);
-      notify({ kind: "success", title: "Kopierat", message: secret.name });
+      notify({ kind: "success", title: "Copied", message: secret.name });
     } catch (error) {
       notify({
         kind: "error",
-        title: "Kunde inte kopiera",
+        title: "Could not copy",
         message: error instanceof Error ? error.message : undefined,
       });
     } finally {
@@ -196,23 +196,23 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
         });
         setSecrets((prev) => prev.map((s) => (s.id === secret.id ? secret : s)));
         hideRevealed(secret.id);
-        notify({ kind: "success", title: "Uppdaterad", message: secret.name });
+        notify({ kind: "success", title: "Updated", message: secret.name });
       } else {
         const { secret } = await api<{ secret: SecretMetadata }>("/api/secrets", {
           method: "POST",
           body: JSON.stringify(body),
         });
         setSecrets((prev) =>
-          [...prev, secret].sort((a, b) => a.name.localeCompare(b.name, "sv")),
+          [...prev, secret].sort((a, b) => a.name.localeCompare(b.name, "en")),
         );
-        notify({ kind: "success", title: "Sparad krypterat", message: secret.name });
+        notify({ kind: "success", title: "Saved encrypted", message: secret.name });
       }
       resetForm();
       setFormOpen(false);
     } catch (error) {
       notify({
         kind: "error",
-        title: "Kunde inte spara",
+        title: "Could not save",
         message: error instanceof Error ? error.message : undefined,
       });
     } finally {
@@ -221,18 +221,18 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
   }
 
   async function remove(secret: SecretMetadata) {
-    if (!window.confirm(`Ta bort "${secret.name}" permanent? Det går inte att ångra.`)) return;
+    if (!window.confirm(`Delete "${secret.name}" permanently? This cannot be undone.`)) return;
     setBusyId(secret.id);
     try {
       await api(`/api/secrets/${secret.id}`, { method: "DELETE" });
       setSecrets((prev) => prev.filter((s) => s.id !== secret.id));
       hideRevealed(secret.id);
       if (editingId === secret.id) resetForm();
-      notify({ kind: "success", title: "Borttagen", message: secret.name });
+      notify({ kind: "success", title: "Deleted", message: secret.name });
     } catch (error) {
       notify({
         kind: "error",
-        title: "Kunde inte ta bort",
+        title: "Could not delete",
         message: error instanceof Error ? error.message : undefined,
       });
     } finally {
@@ -246,19 +246,19 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
         <div className="flex gap-2" style={{ flexWrap: "wrap" }}>
           <input
             className="input"
-            placeholder="Sök namn, endpoint, anteckning…"
+            placeholder="Search name, endpoint, note…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             style={{ width: 260 }}
-            aria-label="Sök bland nycklar"
+            aria-label="Search keys"
           />
           <select
             className="input"
             value={kindFilter}
             onChange={(e) => setKindFilter(e.target.value as "all" | SecretKind)}
-            aria-label="Filtrera på typ"
+            aria-label="Filter by type"
           >
-            <option value="all">Alla typer</option>
+            <option value="all">All types</option>
             {(Object.keys(KIND_LABELS) as SecretKind[]).map((kind) => (
               <option key={kind} value={kind}>
                 {KIND_LABELS[kind]}
@@ -274,7 +274,7 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
             setFormOpen((open) => !open);
           }}
         >
-          <Icon name="plus" size={14} /> Lägg till nyckel
+          <Icon name="plus" size={14} /> Add key
         </button>
       </div>
 
@@ -282,19 +282,19 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
         <form className="card" onSubmit={submitForm}>
           <div className="card-head">
             <div className="card-heading">
-              <div className="card-title">{editingId ? "Redigera nyckel" : "Ny nyckel"}</div>
+              <div className="card-title">{editingId ? "Edit key" : "New key"}</div>
               <div className="card-sub">
-                Värdet krypteras (AES-256-GCM) innan det sparas och visas aldrig i listan.
+                The value is encrypted with AES-256-GCM before it is stored and never shown in the list.
               </div>
             </div>
           </div>
           <div className="card-body">
             <div className="split-grid" style={{ gap: 12 }}>
               <label className="field">
-                <span className="field-label">Namn *</span>
+                <span className="field-label">Name *</span>
                 <input
                   className="input"
-                  placeholder="t.ex. GitHub token"
+                  placeholder="e.g. GitHub token"
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   required
@@ -302,7 +302,7 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
                 />
               </label>
               <label className="field">
-                <span className="field-label">Typ</span>
+                <span className="field-label">Type</span>
                 <select
                   className="input"
                   value={form.kind}
@@ -318,13 +318,13 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
             </div>
             <label className="field" style={{ marginTop: 12 }}>
               <span className="field-label">
-                Värde {editingId ? "(lämna tomt för att behålla nuvarande)" : "*"}
+                Value {editingId ? "(leave blank to keep the current value)" : "*"}
               </span>
               <input
                 className="input mono"
                 type="password"
                 autoComplete="off"
-                placeholder={editingId ? "••••••••" : "Klistra in nyckeln/token här"}
+                placeholder={editingId ? "••••••••" : "Paste the key or token here"}
                 value={form.value}
                 onChange={(e) => setForm({ ...form, value: e.target.value })}
                 required={!editingId}
@@ -333,7 +333,7 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
             </label>
             <div className="split-grid" style={{ gap: 12, marginTop: 12 }}>
               <label className="field">
-                <span className="field-label">Endpoint-URL (valfri)</span>
+                <span className="field-label">Endpoint URL (optional)</span>
                 <input
                   className="input mono"
                   type="url"
@@ -342,10 +342,10 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
                   onChange={(e) => setForm({ ...form, endpoint: e.target.value })}
                   maxLength={2048}
                 />
-                <span className="field-hint">Base URL som nyckeln hör till, om det finns en.</span>
+                <span className="field-hint">Base URL this key belongs to, if there is one.</span>
               </label>
               <label className="field">
-                <span className="field-label">Utgångsdatum (valfritt)</span>
+                <span className="field-label">Expires (optional)</span>
                 <input
                   className="input"
                   type="date"
@@ -355,10 +355,10 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
               </label>
             </div>
             <label className="field" style={{ marginTop: 12 }}>
-              <span className="field-label">Anteckning (valfri)</span>
+              <span className="field-label">Note (optional)</span>
               <input
                 className="input"
-                placeholder="t.ex. unlimited till 24 dec, köpt via FunPay"
+                placeholder="e.g. production token for GitHub"
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
                 maxLength={2000}
@@ -367,7 +367,7 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
           </div>
           <div className="card-foot flex gap-2">
             <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? "Sparar…" : editingId ? "Spara ändringar" : "Spara krypterat"}
+              {saving ? "Saving…" : editingId ? "Save changes" : "Save encrypted"}
             </button>
             <button
               type="button"
@@ -377,7 +377,7 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
                 setFormOpen(false);
               }}
             >
-              Avbryt
+              Cancel
             </button>
           </div>
         </form>
@@ -386,11 +386,11 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
       {secrets.length === 0 ? (
         <EmptyState
           icon="key"
-          title="Inga sparade nycklar än"
-          text="Här sparar du API-nycklar och tokens som bara visas en gång — t.ex. en GitHub-token eller en unlimited API-nyckel tillsammans med dess endpoint. Allt krypteras innan det lagras och kan bara visas av dig när du är inloggad."
+          title="No saved keys yet"
+          text="Store API keys and tokens that are only shown once. Values are encrypted before storage and can only be revealed by you while signed in."
         />
       ) : filtered.length === 0 ? (
-        <EmptyState compact icon="search" title="Inga träffar" text="Prova en annan sökning eller typ." />
+        <EmptyState compact icon="search" title="No matches" text="Try another search or type." />
       ) : (
         <div className="row-list">
           {filtered.map((secret) => {
@@ -406,7 +406,7 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
                     <span className="badge">{KIND_LABELS[secret.kind]}</span>
                     {expires ? (
                       <span className={`badge ${expired ? "badge-danger" : "badge-warning"}`}>
-                        {expired ? "Utgick" : "Går ut"} {expires}
+                        {expired ? "Expired" : "Expires"} {expires}
                       </span>
                     ) : null}
                   </div>
@@ -420,11 +420,11 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
                   ) : null}
                   {secret.notes ? <div className="row-detail">{secret.notes}</div> : null}
                   <div className="row-detail">
-                    Sparad {formatDate(secret.createdAt)}
+                    Saved {formatDate(secret.createdAt)}
                     {secret.lastRevealedAt
-                      ? ` · Senast visad ${formatDate(secret.lastRevealedAt)}`
+                      ? ` · Last revealed ${formatDate(secret.lastRevealedAt)}`
                       : ""}
-                    {value ? " · Döljs automatiskt om 30 sekunder" : ""}
+                    {value ? " · Hidden automatically after 30 seconds" : ""}
                   </div>
                 </div>
                 <div className="row-side flex gap-2">
@@ -434,7 +434,7 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
                     onClick={() => toggleReveal(secret)}
                     disabled={busyId === secret.id}
                   >
-                    {value ? "Dölj" : "Visa"}
+                    {value ? "Hide" : "Reveal"}
                   </button>
                   <button
                     type="button"
@@ -442,21 +442,21 @@ export function SecretsClient({ initialSecrets }: { initialSecrets: SecretMetada
                     onClick={() => copyValue(secret)}
                     disabled={busyId === secret.id}
                   >
-                    <Icon name="copy" size={13} /> Kopiera
+                    <Icon name="copy" size={13} /> Copy
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
                     onClick={() => startEdit(secret)}
                   >
-                    Redigera
+                    Edit
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
                     onClick={() => remove(secret)}
                     disabled={busyId === secret.id}
-                    aria-label={`Ta bort ${secret.name}`}
+                    aria-label={`Delete ${secret.name}`}
                   >
                     <Icon name="trash" size={13} />
                   </button>

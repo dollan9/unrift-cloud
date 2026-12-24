@@ -16,14 +16,14 @@ export default async function SecretsPage() {
     secrets = await listSecrets();
   } catch {
     loadError =
-      "Kunde inte läsa nycklarna från databasen just nu. Kontrollera att DATABASE_URL är satt och försök igen.";
+      "Could not read keys from the database. Check that DATABASE_URL is set and try again.";
   }
 
   return (
     <>
       <PageHeader
-        title="Nycklar"
-        subtitle="Dina API-nycklar och tokens, krypterade i vila. Bara du kan visa dem — agenter har ingen åtkomst hit."
+        title="Keys"
+        subtitle="Encrypted API keys and tokens. Only you can reveal them."
       />
       <div className="page-body">
         {loadError ? (

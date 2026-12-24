@@ -16,6 +16,7 @@ export const INTELLIGENCE_TABS: SectionTab[] = [
   { href: "/memory", label: "Memory", icon: "sparkles" },
   { href: "/rules", label: "Rules", icon: "shield" },
   { href: "/skills", label: "Skills", icon: "layers" },
+  { href: "/plugins", label: "Plugins", icon: "plug" },
   { href: "/intelligence/software", label: "Software Intel", icon: "cpu" },
   { href: "/intelligence/domain", label: "Domain Intel", icon: "globe" },
 ];

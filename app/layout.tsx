@@ -7,6 +7,8 @@ import "./globals.css";
 import "./craft.css";
 import "./workspace.css";
 import "./premium.css";
+import "./design-system.css";
+import "./overhaul.css";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -34,8 +36,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f4f3ef" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0a0b" },
+    { media: "(prefers-color-scheme: light)", color: "#000000" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -45,9 +47,9 @@ export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   const store = await cookies();
-  const theme = normalizeTheme(store.get(THEME_COOKIE)?.value);
+  normalizeTheme(store.get(THEME_COOKIE)?.value);
   return (
-    <html lang="en" data-theme={theme} suppressHydrationWarning>
+    <html lang="en" data-theme="dark" suppressHydrationWarning>
       <body className={`${inter.variable} ${jetbrains.variable}`}>
         <ToastProvider>{children}</ToastProvider>
       </body>

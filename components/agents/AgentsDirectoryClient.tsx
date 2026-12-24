@@ -334,19 +334,7 @@ export function AgentsDirectoryClient({
 
         {/* Empty State */}
         {filtered.length === 0 ? (
-          <div
-            style={{
-              padding: "48px 24px",
-              textAlign: "center",
-              borderRadius: "var(--radius-lg)",
-              border: "1px dashed var(--border-strong)",
-              background: "var(--surface)",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 10,
-            }}
-          >
+          <div className="lib-empty" style={{ textAlign: "center", alignItems: "center", display: "flex", flexDirection: "column", gap: 10 }}>
             <Icon name="cpu" size={24} />
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
               {agents.length === 0 ? "No autonomous agents registered yet" : "No agents match your filters"}

@@ -185,7 +185,8 @@ export function ConnectionsClient({
           <span className="ws-kpi-label">Verified connected</span>
           <span className="ws-kpi-value">{connections.filter((c) => c.status === "connected").length}</span>
         </div>
-        <div className="ws-kpi">
+        <details className="ws-kpi">
+          <summary className="ws-kpi-label">Connection endpoints</summary>
           <span className="ws-kpi-label">
             <span>Remote MCP endpoint</span>
             <CopyButton value={`${baseUrl}/api/mcp`} label="Remote MCP endpoint" />
@@ -197,8 +198,6 @@ export function ConnectionsClient({
           >
             {baseUrl}/api/mcp
           </span>
-        </div>
-        <div className="ws-kpi">
           <span className="ws-kpi-label">
             <span>OpenAPI 3.1 schema</span>
             <CopyButton value={`${baseUrl}/api/gateway/openapi.json`} label="OpenAPI schema URL" />
@@ -210,7 +209,7 @@ export function ConnectionsClient({
           >
             {baseUrl}/api/gateway/openapi.json
           </span>
-        </div>
+        </details>
       </div>
 
       {rotatedSecret ? (

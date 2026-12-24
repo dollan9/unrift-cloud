@@ -108,6 +108,7 @@ export interface Project {
   archived: boolean;
   deletedAt: string | null;
   version: number;
+  metadata?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 }
@@ -232,6 +233,7 @@ export interface IntelligenceItem {
   rootCause?: string | null;
   preventionFix?: string | null;
   version: number;
+  metadata?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 }
@@ -289,6 +291,7 @@ export interface StructuredDatabase {
   views: DbViewDef[];
   records: DatabaseRecord[];
   version: number;
+  metadata?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 }

@@ -30,11 +30,11 @@ export function PluginInstallCard({baseUrl, initialHost = "antigravity", compact
       </div>
       {info ? <>
         <p style={{fontSize:12.5,lineHeight:1.55,margin:"0 0 8px"}}>{info.instructions}</p>
-        {"command" in info && <div className="env-block"><div className="env-block-head"><span>Install command</span><CopyButton value={info.command} label="Install command"/></div><pre className="env-lines" style={{margin:0,overflowX:"auto"}}>{info.command}</pre></div>}
+        {"command" in info && <details><summary>Install command</summary><div className="env-block"><div className="env-block-head"><span>Install command</span><CopyButton value={info.command} label="Install command"/></div><pre className="env-lines" style={{margin:0,overflowX:"auto"}}>{info.command}</pre></div></details>}
         <p className="hint" style={{margin:"8px 0 0"}}>Private package · OAuth sign-in required · No credentials bundled</p>
       </> : host === "web" ? <>
         <p style={{fontSize:12.5,margin:"0 0 8px"}}>Add a custom Remote MCP connector in a web host that supports it, paste the URL below, and authorize UNRIFT. Hosts without custom MCP support cannot install it directly.</p>
-        <div className="ws-toolbar"><code>{endpoint}</code><CopyButton value={endpoint} label="MCP URL"/></div>
+        <details><summary>MCP URL</summary><div className="ws-toolbar"><code>{endpoint}</code><CopyButton value={endpoint} label="MCP URL"/></div></details>
         <a href="/install/unrift-portable.zip" download className="btn btn-secondary btn-sm">Download portable plugin for compatible importers</a>
       </> : <>
         <p style={{fontSize:12.5,margin:"0 0 8px"}}>Install the native plugin in compatible agent hosts. Use a single-use invitation to register an autonomous agent identity independently of OAuth.</p>

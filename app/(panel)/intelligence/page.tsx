@@ -5,6 +5,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { SectionTabs } from "@/components/shell/SectionTabs";
 import { INTELLIGENCE_TABS } from "@/components/shell/HubTabs";
 import { getWorkspaceStore } from "@/lib/workspace";
+import { listPlugins } from "@/lib/library/store";
 import { OWNER_PRINCIPAL } from "@/lib/workspace/security";
 
 export const metadata: Metadata = { title: "Intelligence" };
@@ -12,10 +13,11 @@ export const dynamic = "force-dynamic";
 
 export default async function IntelligenceOverviewPage() {
   const store = getWorkspaceStore();
-  const [memories, rules, skills, software, domain, lessons] = await Promise.all([
+  const [memories, rules, skills, plugins, software, domain, lessons] = await Promise.all([
     store.listIntelligence({ kind: "memory" }, OWNER_PRINCIPAL).catch(() => []),
     store.listIntelligence({ kind: "rule" }, OWNER_PRINCIPAL).catch(() => []),
     store.listIntelligence({ kind: "skill" }, OWNER_PRINCIPAL).catch(() => []),
+    listPlugins().catch(() => []),
     store.listIntelligence({ kind: "software" }, OWNER_PRINCIPAL).catch(() => []),
     store.listIntelligence({ kind: "domain" }, OWNER_PRINCIPAL).catch(() => []),
     store.listIntelligence({ kind: "lesson" }, OWNER_PRINCIPAL).catch(() => []),
@@ -48,6 +50,13 @@ export default async function IntelligenceOverviewPage() {
       description: "Reusable procedures, toolchains, and operational playbooks.",
       count: skills.length,
       icon: "layers",
+    },
+    {
+      href: "/plugins",
+      title: "Plugins",
+      description: "Connectable integrations and MCP packages extending AI capabilities.",
+      count: plugins.length,
+      icon: "plug",
     },
     {
       href: "/intelligence/software",
