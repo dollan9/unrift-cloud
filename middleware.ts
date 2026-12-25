@@ -30,7 +30,8 @@ const PUBLIC_PATHS = new Set([
 function isPublic(pathname: string, method: string, hasBearer: boolean): boolean {
   if (pathname === "/api/internal/knowledge-archive" && method === "POST") return true; // HMAC-verified inside the handler.
   if (PUBLIC_PATHS.has(pathname)) return true;
-  // External autonomous agents may submit pending authorization requests (approval required in Cloud).
+  // POST /api/agents/requests reaches the handler without a session so invite-gated creation can run;
+  // the handler rejects unless the owner is signed in or a valid enrollment invite is supplied.
   if (pathname === "/api/agents/requests" && method === "POST") return true;
   // Incoming HMAC-verified UNRIFT Connect webhooks
   if (/^\/api\/connect\/webhooks\/[^/]+$/.test(pathname)) return true;

@@ -299,6 +299,63 @@ export class AgentInvitationsStore {
   }
 
   /**
+   * Read-only check that an enrollment invitation code is present, unexpired, and still usable.
+   * Does not consume the code (enrollment or access-request submission may follow).
+   */
+  async verifyActiveEnrollmentInvite(inviteCode: string): Promise<AgentInvitationRecord> {
+    const code = inviteCode.trim();
+    if (!code.startsWith("uinv_") || code.length < 16) {
+      throw new WorkspaceError("UNAUTHORIZED", "Invalid enrollment invitation code", 401);
+    }
+    const codeHash = sha256Hex(code);
+
+    if (this.mode === "memory") {
+      for (const item of this.mem.values()) {
+        if (item.codeHash !== codeHash) continue;
+        if (item.status === "revoked") {
+          throw new WorkspaceError("UNAUTHORIZED", "This invitation has been revoked", 401);
+        }
+        if (item.consumedAt || item.status === "connected" || item.status === "registering") {
+          throw new WorkspaceError("UNAUTHORIZED", "This invitation code has already been used", 401);
+        }
+        if (Date.parse(item.expiresAt) <= Date.now()) {
+          item.status = "expired";
+          throw new WorkspaceError("UNAUTHORIZED", "This invitation code has expired", 401);
+        }
+        const { codeHash: _ch, ...rest } = item;
+        return { ...rest };
+      }
+      throw new WorkspaceError("UNAUTHORIZED", "Invalid or unknown invitation code", 401);
+    }
+
+    const row = (
+      await pgQuery<Record<string, unknown>>(
+        `SELECT * FROM agent_invitations WHERE code_hash = $1 LIMIT 1`,
+        [codeHash],
+      )
+    ).rows[0];
+    if (!row) {
+      throw new WorkspaceError("UNAUTHORIZED", "Invalid or unknown invitation code", 401);
+    }
+    const status = String(row.status);
+    if (status === "revoked") {
+      throw new WorkspaceError("UNAUTHORIZED", "This invitation has been revoked", 401);
+    }
+    if (row.consumed_at || status === "connected" || status === "registering") {
+      throw new WorkspaceError("UNAUTHORIZED", "This invitation code has already been used", 401);
+    }
+    const expiresAt =
+      row.expires_at instanceof Date ? row.expires_at.getTime() : Date.parse(String(row.expires_at));
+    if (expiresAt <= Date.now()) {
+      await pgQuery(`UPDATE agent_invitations SET status = 'expired', updated_at = NOW() WHERE id = $1`, [
+        row.id,
+      ]).catch(() => {});
+      throw new WorkspaceError("UNAUTHORIZED", "This invitation code has expired", 401);
+    }
+    return mapPgRow(row);
+  }
+
+  /**
    * Atomically validates and consumes a single-use enrollment invitation code,
    * registering the agent's self-reported descriptive metadata while strictly
    * enforcing the owner-chosen permission profile & project scope from the invitation.

@@ -1,5 +1,7 @@
 import { readJson } from "@/lib/api/respond";
+import { getAgentInvitationsStore } from "@/lib/agents/invitations";
 import { getAgentsStore } from "@/lib/agents/store";
+import { getCurrentSession } from "@/lib/auth/current";
 import { resolvePrincipal, wsError, wsJson } from "@/lib/workspace/http";
 import type { PermissionProfile } from "@/lib/workspace/types";
 import { WorkspaceError } from "@/lib/workspace/types";
@@ -21,25 +23,55 @@ export async function GET(request: Request) {
   }
 }
 
-/** Public initiation endpoint allowing an external agent to request enrollment. Grants ZERO access until owner approves. */
+/**
+ * Submit a pending agent access request. Requires the owner session or a valid enrollment
+ * invitation (`uinv_…`); grants zero access until the owner approves in Agents.
+ */
 export async function POST(request: Request) {
   try {
     const body = await readJson<Record<string, unknown>>(request);
     if (!body) return wsJson({ error: "Invalid JSON body", code: "VALIDATION" }, 400);
+
+    const ownerSession = await getCurrentSession();
+    const inviteCode = typeof body.inviteCode === "string" ? body.inviteCode.trim() : "";
+    let invitationPlatformId: string | undefined;
+    let invitationProfile: PermissionProfile | undefined;
+    let invitationProjectIds: string[] | null | undefined;
+
+    if (!ownerSession) {
+      if (!inviteCode) {
+        throw new WorkspaceError(
+          "UNAUTHENTICATED",
+          "Owner session or enrollment invitation required",
+          401,
+        );
+      }
+      const invitation = await getAgentInvitationsStore().verifyActiveEnrollmentInvite(inviteCode);
+      invitationPlatformId = invitation.platformId;
+      invitationProfile = invitation.permissionProfile;
+      invitationProjectIds = invitation.allowedProjectIds;
+    }
+
     const req = await getAgentsStore().createAccessRequest({
       requestedName: String(body.requestedName ?? body.name ?? ""),
-      platformId: String(body.platformId ?? "custom-agent"),
+      platformId: invitationPlatformId ?? String(body.platformId ?? "custom-agent"),
       externalAgentId: typeof body.externalAgentId === "string" ? body.externalAgentId : null,
       role: typeof body.role === "string" ? body.role : undefined,
       description: typeof body.description === "string" ? body.description : undefined,
       requestedProfile:
-        typeof body.requestedProfile === "string"
+        invitationProfile ??
+        (typeof body.requestedProfile === "string"
           ? (body.requestedProfile as PermissionProfile)
-          : "collaborator",
-      requestedScopes: Array.isArray(body.requestedScopes) ? body.requestedScopes.map(String) : [],
-      requestedProjectIds: Array.isArray(body.requestedProjectIds)
-        ? body.requestedProjectIds.map(String)
-        : null,
+          : "collaborator"),
+      requestedScopes: ownerSession && Array.isArray(body.requestedScopes)
+        ? body.requestedScopes.map(String)
+        : [],
+      requestedProjectIds:
+        invitationProjectIds !== undefined
+          ? invitationProjectIds
+          : Array.isArray(body.requestedProjectIds)
+            ? body.requestedProjectIds.map(String)
+            : null,
       callbackInfo: typeof body.callbackInfo === "string" ? body.callbackInfo : null,
     });
     return wsJson({ request: req, note: "Pending owner approval in UNRIFT Cloud → Agents." }, 201);
