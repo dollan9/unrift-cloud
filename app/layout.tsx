@@ -31,7 +31,10 @@ export const metadata: Metadata = {
   description: "Private control panel for Unrift.",
   applicationName: "Unrift Cloud",
   robots: { index: false, follow: false, nocache: true },
-  icons: { icon: "/icon.svg" },
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }, { url: "/favicon.ico", sizes: "any" }],
+  },
+  manifest: "/manifest.webmanifest",
 };
 
 export const viewport: Viewport = {
